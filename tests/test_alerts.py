@@ -6,10 +6,7 @@ import random
 import unittest
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
-from unittest import mock
 
-from homesoc.common import store
-from homesoc.common.classification import classify_all
 from homesoc.db import alerts as alert_store
 from homesoc.db import open_database
 from homesoc.detect import alerting, correlate, rules
@@ -18,6 +15,11 @@ from homesoc.detect import windows as windows_detector
 from homesoc.parse.event import Event
 from test_ingest import PipelineTestCase, accepted, failed, win
 
+
+SUDO_FAILURE = (
+    "2026-11-04T10:00:30.000000+00:00 soc sudo: pam_unix(sudo:auth): "
+    "authentication failure; logname= uid=1000 user=alice"
+)
 
 T0 = datetime(2026, 11, 4, 10, tzinfo=timezone.utc)
 
@@ -52,10 +54,6 @@ class AlertTestCase(PipelineTestCase):
         with closing(open_database(self.config)) as conn:
             return alert_store.recent(conn, 1000)
 
-    def logged(self):
-
-        return store.count_alerts(self.config.alert_log)
-
 
 class RepeatedRunTests(AlertTestCase):
 
@@ -67,7 +65,6 @@ class RepeatedRunTests(AlertTestCase):
         self.assertEqual(linux_detector.analyze(self.config).alerts, [])
 
         self.assertEqual(len(self.stored()), 2)
-        self.assertEqual(self.logged(), 2)
 
     def test_growing_burst_updates_its_alert(self):
 
@@ -120,17 +117,6 @@ class RepeatedRunTests(AlertTestCase):
         self.assertEqual(linux_detector.analyze(self.config).alerts, [])
         self.assertEqual({row["event_count"] for row in self.stored()}, {9})
 
-    def test_failed_log_write_leaves_nothing_stored(self):
-
-        self.write("auth_2026-11-04_12-00-00.log", at(10, 5))
-
-        with mock.patch.object(store, "append_alerts", side_effect=PermissionError):
-            with self.assertRaises(PermissionError):
-                linux_detector.analyze(self.config)
-
-        self.assertEqual(self.stored(), [])
-        self.assertEqual(len(linux_detector.analyze(self.config).alerts), 2)
-
     def test_windows_alert_fields(self):
 
         self.write(
@@ -146,15 +132,9 @@ class RepeatedRunTests(AlertTestCase):
 
 class RuleTests(AlertTestCase):
 
-    def test_rules_agree_with_message_classification(self):
-        """Reports still classify by message until 3d; both must agree."""
+    def test_every_rule_can_fire(self):
 
-        sudo = (
-            "2026-11-04T10:00:30.000000+00:00 soc sudo: pam_unix(sudo:auth): "
-            "authentication failure; logname= uid=1000 user=alice"
-        )
-
-        self.write("auth_2026-11-04_12-00-00.log", at(10, 5) + [accepted(9), sudo])
+        self.write("auth_2026-11-04_12-00-00.log", at(10, 5) + [accepted(9), SUDO_FAILURE])
         self.write(
             "windows_2026-11-04_12-00-00.log", [win(n, minute=n) for n in range(5)]
         )
@@ -163,16 +143,10 @@ class RuleTests(AlertTestCase):
         windows_detector.analyze(self.config)
         correlate.correlate(self.config)
 
-        rows = self.stored()
-
         self.assertEqual(
-            {row["rule_id"] for row in rows}, {r.rule_id for r in rules.ALL_RULES}
+            {row["rule_id"] for row in self.stored()},
+            {rule.rule_id for rule in rules.ALL_RULES},
         )
-
-        for row in rows:
-            signature = classify_all(row["message"])
-            self.assertEqual(row["severity"], signature.severity.name)
-            self.assertEqual(row["platform"], signature.platform)
 
 
 class CorrelationTests(AlertTestCase):
@@ -232,20 +206,6 @@ class CorrelationTests(AlertTestCase):
         self.write("auth_2026-11-04_12-00-00.log", lines)
 
         self.assertEqual(len(correlate.correlate(self.config).alerts), 2)
-
-    def test_correlations_reported_by_v12_are_not_announced_again(self):
-
-        self.write(
-            "auth_2026-11-04_12-00-00.log",
-            [failed(1), failed(2), failed(3), accepted(9)],
-        )
-
-        gathered = correlate.gather_events(self.config)
-        key = correlate.fingerprint(gathered[-1], gathered[:-1])
-        self.config.correlation_state.write_text(key + "\n")
-
-        self.assertEqual(correlate.correlate(self.config).alerts, [])
-        self.assertEqual((len(self.stored()), self.logged()), (1, 0))
 
 
 class BurstTests(unittest.TestCase):

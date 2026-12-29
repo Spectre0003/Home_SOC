@@ -1,126 +1,79 @@
 """
-Alert summary.
-
-Port of ``alert_summary.py``. Reads the accumulated alert log and reports
-totals, severity breakdown, top source IPs, and recent alerts.
-
-One behaviour correction, carried from ``store.read_alerts``: v1.0
-counted every non-empty line in the alert log as an alert, while the
-dashboard filtered on the ``[ALERT]`` marker. A blank line or a stray
-note therefore made the summary and the dashboard disagree about the
-same file (roadmap defect D7). Both now use the same reader.
+Alert summary: totals, severity breakdown, top sources, recent alerts.
 """
 
 from __future__ import annotations
 
-from collections import Counter
-from typing import List, NamedTuple, Tuple
+from contextlib import closing
+from typing import Dict, List, NamedTuple, Optional, Tuple
 
-from homesoc.common import patterns, store
-from homesoc.common.classification import Severity, classify
+from homesoc.common import patterns
 from homesoc.common.log import get_logger
+from homesoc.common.severity import Severity
+from homesoc.db import alerts as alert_store
+from homesoc.db import open_database
 
 logger = get_logger(__name__)
 
 
+TOP_SOURCES = 10
+
+
 class SummaryResult(NamedTuple):
-    """Aggregated view of the alert log."""
+    """Aggregated view of the stored alerts."""
 
     total: int
-    by_severity: Counter
-    by_ip: Counter
-    recent: List[Tuple[str, Severity]]
+    by_severity: Dict[str, int]
+    by_ip: List[Tuple[str, int]]
+    recent: List[Tuple[str, str]]
 
 
-def summarize(config, recent_limit: int = None) -> SummaryResult:
-    """Aggregate the alert log and log the summary."""
+def summarize(config, recent_limit: Optional[int] = None) -> SummaryResult:
+    """Summarise every stored alert."""
 
     if recent_limit is None:
         recent_limit = config.get("reporting.recent_limit")
 
-    by_severity: Counter = Counter()
-    by_ip: Counter = Counter()
+    with closing(open_database(config)) as conn:
 
-    alerts: List[Tuple[str, Severity]] = []
+        by_severity = alert_store.count_by_severity(conn)
 
-    for _, message in store.read_alerts(config.alert_log):
+        by_ip = alert_store.top_sources(conn, TOP_SOURCES)
 
-        severity = classify(message)
+        recent = [
+            (row["severity"], row["message"])
+            for row in alert_store.recent(conn, recent_limit)
+        ]
 
-        by_severity[severity] += 1
+    total = sum(by_severity.values())
 
-        for ip in patterns.find_ips(message):
-            by_ip[ip] += 1
+    if not total:
+        logger.info("No alerts recorded")
+        return SummaryResult(0, {}, [], [])
 
-        alerts.append((message, severity))
-
-    if not alerts:
-
-        logger.info("No alerts recorded in %s", config.alert_log.name)
-
-        return SummaryResult(0, by_severity, by_ip, [])
-
-    # -----------------------------------------
-    # Overview
-    # -----------------------------------------
-
-    logger.info("Total alerts: %d", len(alerts))
+    logger.info("Total alerts: %d", total)
 
     for severity in sorted(Severity, reverse=True):
 
-        count = by_severity.get(severity, 0)
-
-        if count:
-            logger.info("  %-8s %d", severity.name, count)
-
-    # -----------------------------------------
-    # Top sources
-    # -----------------------------------------
+        if severity.name in by_severity:
+            logger.info("  %-8s %d", severity.name, by_severity[severity.name])
 
     if by_ip:
 
         logger.info("Top source IPs:")
 
-        for ip, count in by_ip.most_common(10):
+        for ip, count in by_ip:
 
-            private = "" if patterns.is_private(ip) else "  (external)"
+            origin = "" if patterns.is_private(ip) else "  (external)"
 
-            logger.info("  %-16s %d alert(s)%s", ip, count, private)
+            logger.info("  %-16s %d alert(s)%s", ip, count, origin)
 
     else:
         logger.info("No source IPs identified")
 
-    # -----------------------------------------
-    # Recent
-    # -----------------------------------------
+    logger.info("Latest %d alert(s), newest first:", len(recent))
 
-    recent = alerts[-recent_limit:]
+    for severity_name, message in recent:
+        logger.info("  [%s] %s", severity_name, message)
 
-    logger.info("Most recent %d alert(s):", len(recent))
-
-    for message, severity in recent:
-        logger.info("  [%s] %s", severity.name, message)
-
-    # -----------------------------------------
-    # Assessment
-    # -----------------------------------------
-
-    highest = max(severity for _, severity in alerts)
-
-    if highest >= Severity.CRITICAL:
-        logger.warning(
-            "Correlated authentication attack activity detected"
-        )
-
-    elif highest >= Severity.HIGH:
-        logger.warning("Brute-force activity detected")
-
-    else:
-        logger.info("Authentication or privilege related alerts detected")
-
-    return SummaryResult(
-        total=len(alerts),
-        by_severity=by_severity,
-        by_ip=by_ip,
-        recent=recent,
-    )
+    return SummaryResult(total, by_severity, by_ip, recent)

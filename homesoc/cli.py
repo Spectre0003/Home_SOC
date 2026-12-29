@@ -62,9 +62,6 @@ def cmd_config(config, args) -> int:
     print("\nPaths:")
     print(f"  home                {config.home}")
     print(f"  logs                {config.log_dir}")
-    print(f"  alerts              {config.alert_log}")
-    print(f"  incidents           {config.incident_log}")
-    print(f"  actions             {config.action_log}")
     print(f"  dashboard           {config.dashboard_file}")
     print(f"  database            {config.database_path}")
     print(f"  backups             {config.backup_dir}")
@@ -262,7 +259,7 @@ def cmd_alerts(config, args) -> int:
 
 
 def cmd_summary(config, args) -> int:
-    """Summarise the accumulated alert log."""
+    """Summarise the stored alerts."""
 
     from homesoc.report import summary
 
@@ -272,7 +269,7 @@ def cmd_summary(config, args) -> int:
 
 
 def cmd_incidents(config, args) -> int:
-    """Convert new alerts into structured incident records."""
+    """Open an incident for each new alert."""
 
     from homesoc.report import incidents
 
@@ -522,8 +519,8 @@ COMMANDS = {
     "analyze": (cmd_analyze, "Analyze stored events and raise alerts"),
     "correlate": (cmd_correlate, "Correlate authentication events"),
     "alerts": (cmd_alerts, "List the most recent alerts"),
-    "summary": (cmd_summary, "Summarise the accumulated alert log"),
-    "incidents": (cmd_incidents, "Convert new alerts into incident records"),
+    "summary": (cmd_summary, "Summarise the stored alerts"),
+    "incidents": (cmd_incidents, "Open an incident for each new alert"),
     "respond": (cmd_respond, "Generate simulated response actions"),
     "dashboard": (cmd_dashboard, "Regenerate the static HTML dashboard"),
     "db": (cmd_db, "Manage the SQLite datastore (migrate, status, stats)"),

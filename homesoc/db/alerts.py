@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import sqlite3
 from datetime import datetime
-from typing import List, NamedTuple, Optional
+from typing import Dict, List, NamedTuple, Optional, Tuple
 
 from homesoc.db import timefmt
 
@@ -123,3 +123,30 @@ def count(conn: sqlite3.Connection) -> int:
     """Number of stored alerts."""
 
     return conn.execute("SELECT COUNT(*) FROM alerts").fetchone()[0]
+
+
+def count_by_severity(conn: sqlite3.Connection) -> Dict[str, int]:
+    """Number of alerts per severity name."""
+
+    return dict(
+        tuple(row)
+        for row in conn.execute(
+            "SELECT severity, COUNT(*) FROM alerts GROUP BY severity"
+        )
+    )
+
+
+def top_sources(
+    conn: sqlite3.Connection, limit: int
+) -> List[Tuple[str, int]]:
+    """Source addresses with the most alerts, most first."""
+
+    return [
+        tuple(row)
+        for row in conn.execute(
+            "SELECT source_ip, COUNT(*) AS n FROM alerts "
+            "WHERE source_ip IS NOT NULL "
+            "GROUP BY source_ip ORDER BY n DESC, source_ip LIMIT ?",
+            (limit,),
+        )
+    ]

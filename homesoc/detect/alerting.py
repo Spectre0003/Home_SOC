@@ -9,7 +9,6 @@ from collections import defaultdict
 from datetime import timedelta
 from typing import Callable, Dict, Iterable, List, NamedTuple, Optional
 
-from homesoc.common import store
 from homesoc.common.log import get_logger
 from homesoc.db import alerts as alert_store
 from homesoc.db import transaction
@@ -115,22 +114,9 @@ def host_of(event: Event) -> str:
 
 
 def record_alerts(
-    config,
-    conn: sqlite3.Connection,
-    alerts: Iterable[Alert],
-    already_reported: Callable[[Alert], bool] = lambda alert: False,
+    conn: sqlite3.Connection, alerts: Iterable[Alert]
 ) -> Outcome:
-    """
-    Store alerts, and announce the ones not seen before.
-
-    New alerts are also appended to ``alerts.log``, which the incident,
-    summary and dashboard stages still read until pass 3d. That write is
-    the last step inside the transaction, so if it fails the alerts are
-    not stored either and the next run reports them.
-
-    *already_reported* marks findings announced before the database
-    existed. They are stored, but not announced a second time.
-    """
+    """Store alerts, and announce the ones not seen before."""
 
     new: List[str] = []
 
@@ -146,13 +132,11 @@ def record_alerts(
                 updated += 1
                 logger.debug("Updated: %s", alert.message)
 
-            elif result == alert_store.UNCHANGED or already_reported(alert):
+            elif result == alert_store.UNCHANGED:
                 unchanged += 1
 
             else:
                 new.append(alert.message)
-
-        store.append_alerts(config.alert_log, new)
 
     for message in new:
         logger.warning("ALERT %s", message)

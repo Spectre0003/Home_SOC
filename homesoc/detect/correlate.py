@@ -13,13 +13,11 @@ attacker who gets in and reconnects twice is one compromise, not three.
 
 from __future__ import annotations
 
-import hashlib
 from bisect import bisect_left
 from contextlib import closing
 from datetime import timedelta
 from typing import Dict, List, NamedTuple, Optional, Tuple
 
-from homesoc.common import store
 from homesoc.common.log import get_logger
 from homesoc.db import events as event_store
 from homesoc.db import open_database
@@ -98,22 +96,6 @@ def matches(success: Event, failure: Event, window: timedelta) -> bool:
         return False
 
     return True
-
-
-def fingerprint(success: Event, matching: List[Event]) -> str:
-    """
-    Stable identifier for one correlation.
-
-    Built from the endpoints' own content-addressed event IDs rather
-    than a hand-formatted string of fields. This is stable across runs
-    precisely because the events feeding it are deduplicated — the
-    same real attack produces the same success event, the same first
-    failure, and the same last failure every time it's evaluated.
-    """
-
-    data = f"{success.event_id}|{matching[0].event_id}|{matching[-1].event_id}"
-
-    return hashlib.sha256(data.encode()).hexdigest()
 
 
 # =============================================
@@ -246,33 +228,10 @@ def correlate(config) -> CorrelationResult:
         )
     )
 
-    # Correlations v1.2 reported are listed by fingerprint in
-    # correlation_state.txt. They are stored like any other, but not
-    # announced again. The file is only read; the database replaces it.
-
-    reported = set(store.read_lines(config.correlation_state))
-
-    alerts = []
-
-    known = set()
-
-    for group in groups:
-
-        alert = to_alert(group)
-
-        alerts.append(alert)
-
-        if all(
-            fingerprint(match.success, match.failures) in reported
-            for match in group
-        ):
-            known.add(alert)
+    alerts = [to_alert(group) for group in groups]
 
     with closing(open_database(config)) as conn:
-
-        outcome = record_alerts(
-            config, conn, alerts, already_reported=known.__contains__
-        )
+        outcome = record_alerts(conn, alerts)
 
     return CorrelationResult(
         failed_events=len(failures),

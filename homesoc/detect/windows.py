@@ -123,7 +123,7 @@ def analyze(config) -> WindowsResult:
     )
 
     with closing(open_database(config)) as conn:
-        outcome = record_alerts(config, conn, alerts)
+        outcome = record_alerts(conn, alerts)
 
     return WindowsResult(
         successful_logins=len(succeeded),

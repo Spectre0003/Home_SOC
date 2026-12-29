@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import re
 from datetime import datetime, timezone
-from typing import List, Optional
+from typing import Optional
 
 
 # =============================================
@@ -32,26 +32,6 @@ from typing import List, Optional
 _OCTET = r"(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)"
 
 IPV4 = re.compile(rf"\b(?:{_OCTET}\.){{3}}{_OCTET}\b")
-
-
-def find_ips(text: str) -> List[str]:
-    """Every IPv4 address in *text*, in order of appearance."""
-
-    if not text:
-        return []
-
-    return IPV4.findall(text)
-
-
-def first_ip(text: str) -> Optional[str]:
-    """The first IPv4 address in *text*, or None."""
-
-    if not text:
-        return None
-
-    match = IPV4.search(text)
-
-    return match.group(0) if match else None
 
 
 def is_private(ip: str) -> bool:
@@ -226,66 +206,3 @@ def is_sudo_command(line: str) -> bool:
 # XML instead, where TimeCreated is always UTC and TargetUserName means
 # the same thing regardless of event ID — there is nothing left to
 # anchor to or guess at a timezone for. See that module.
-# =============================================
-# ALERT MESSAGE FIELDS
-# =============================================
-#
-# Extracting structured fields back out of alert text is a workaround
-# for alerts being stored as prose. Stage 2 replaces the alert format
-# with structured records and these become unnecessary; they exist now
-# so generate_incidents.py has one implementation instead of its own.
-# =============================================
-
-ALERT_ACCOUNT = re.compile(r"for account (?P<account>\S+)")
-
-ALERT_FAILED_COUNT = re.compile(r"(?P<count>\d+) failed login attempts")
-
-ALERT_ATTEMPT_COUNT = re.compile(r"\((?P<count>\d+) attempts\)")
-
-ALERT_LINE = re.compile(
-    r"^(?P<timestamp>.*?)\s+\[ALERT\]\s+(?P<message>.*)$"
-)
-
-
-def alert_account(message: str) -> Optional[str]:
-    """Target account named in an alert message."""
-
-    match = ALERT_ACCOUNT.search(message or "")
-
-    if not match:
-        return None
-
-    # Trailing punctuation is part of the sentence, not the account.
-
-    return match.group("account").rstrip(".,;:")
-
-
-def alert_failed_attempts(message: str) -> Optional[int]:
-    """Failed-attempt count stated in an alert message."""
-
-    if not message:
-        return None
-
-    for pattern in (ALERT_FAILED_COUNT, ALERT_ATTEMPT_COUNT):
-
-        match = pattern.search(message)
-
-        if match:
-            return int(match.group("count"))
-
-    return None
-
-
-def split_alert_line(line: str):
-    """
-    Split a stored alert line into (timestamp, message).
-
-    Returns (None, line) if the line carries no ``[ALERT]`` marker.
-    """
-
-    match = ALERT_LINE.match((line or "").strip())
-
-    if not match:
-        return None, (line or "").strip()
-
-    return match.group("timestamp").strip(), match.group("message").strip()

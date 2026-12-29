@@ -150,7 +150,7 @@ def query_events(
     Stored events matching every given filter, oldest first.
 
     Ties on timestamp are broken by insertion order, which keeps the
-    result, and so any correlation fingerprint built from it, stable
+    result, and so any alert built from it, stable
     between runs.
     """
 

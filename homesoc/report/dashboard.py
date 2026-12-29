@@ -1,30 +1,25 @@
 """
 Dashboard generation.
 
-Port of ``generate_dashboard.py``. Reads the alert, incident, and action
-logs and writes a single self-contained ``dashboard.html`` with no
-external CSS or JS, so it opens correctly on a machine with no network.
+Writes a single self-contained ``dashboard.html`` from the database, with
+no external CSS or JS, so it opens on a machine with no network. The
+summary and incident stages use the same queries, so their totals agree.
 
-The markup and styling are unchanged from v1.0. The severity
-classification comes from ``homesoc.common.classification``, which means
-the dashboard and the alert summary can no longer drift apart — the
-original had two separate implementations, one of which had no explicit
-MEDIUM branches.
-
-This stage writes nothing into the pipeline and keeps no state; it
-reflects current totals every time it runs.
+This stage changes nothing in the database.
 """
 
 from __future__ import annotations
 
 import html
-from collections import Counter
-from datetime import datetime
-from typing import List, NamedTuple
+import sqlite3
+from contextlib import closing
+from typing import List, NamedTuple, Tuple
 
-from homesoc.common import patterns, store
-from homesoc.common.classification import classify
 from homesoc.common.log import get_logger
+from homesoc.db import alerts as alert_store
+from homesoc.db import incidents as incident_store
+from homesoc.db import open_database, timefmt
+from homesoc.detect.rules import reason_for
 
 logger = get_logger(__name__)
 
@@ -59,56 +54,57 @@ def cell(value) -> str:
     return html.escape(str(value))
 
 
-def build_ip_rows(ip_count: Counter) -> str:
+def when(stamp: str) -> str:
+    """A database timestamp, shortened for display."""
+
+    return stamp[:19].replace("T", " ")
+
+
+def build_ip_rows(sources: List[Tuple[str, int]]) -> str:
 
     rows = "".join(
         f"<tr><td>{cell(ip)}</td><td>{count}</td></tr>\n"
-        for ip, count in ip_count.most_common(10)
+        for ip, count in sources
     )
 
     return rows or "<tr><td colspan='2'>No source IPs recorded.</td></tr>"
 
 
-def build_incident_rows(incidents: List[dict], limit: int) -> str:
+def build_incident_rows(incidents: List[sqlite3.Row]) -> str:
 
-    rows = ""
+    rows = "".join(
+        "<tr>"
+        f"<td>{incident_store.incident_ref(row['id'])}</td>"
+        f"<td>{when(row['last_event_at'])}</td>"
+        f"<td><span class='badge {severity_class(row['severity'])}'>"
+        f"{cell(row['severity'])}</span></td>"
+        f"<td>{cell(reason_for(row['rule_id']))}</td>"
+        f"<td>{row['event_count']}</td>"
+        f"<td>{cell(row['source_ip'])}</td>"
+        f"<td>{cell(row['user_name'])}</td>"
+        f"<td>{cell(row['status'])}</td>"
+        "</tr>\n"
+        for row in incidents
+    )
 
-    for incident in list(reversed(incidents))[:limit]:
-
-        severity = incident.get("severity", "UNKNOWN")
-
-        rows += (
-            "<tr>"
-            f"<td>{cell(incident.get('incident_id'))}</td>"
-            f"<td>{cell(incident.get('timestamp'))}</td>"
-            f"<td><span class='badge {severity_class(severity)}'>"
-            f"{cell(severity)}</span></td>"
-            f"<td>{cell(incident.get('source_ip'))}</td>"
-            f"<td>{cell(incident.get('target_account'))}</td>"
-            f"<td>{cell(incident.get('status'))}</td>"
-            "</tr>\n"
-        )
-
-    return rows or "<tr><td colspan='6'>No incidents recorded.</td></tr>"
+    return rows or "<tr><td colspan='8'>No incidents recorded.</td></tr>"
 
 
-def build_action_rows(actions: List[dict], limit: int) -> str:
+def build_action_rows(actions: List[sqlite3.Row]) -> str:
 
-    rows = ""
+    rows = "".join(
+        "<tr>"
+        f"<td>{incident_store.action_ref(row['id'])}</td>"
+        f"<td>{incident_store.incident_ref(row['incident_id'])}</td>"
+        f"<td>{cell(row['action_type'])}</td>"
+        f"<td>{cell(row['target'])}</td>"
+        f"<td>{cell(row['status'])}</td>"
+        f"<td>{when(row['created_at'])}</td>"
+        "</tr>\n"
+        for row in actions
+    )
 
-    for action in list(reversed(actions))[:limit]:
-
-        rows += (
-            "<tr>"
-            f"<td>{cell(action.get('action_id'))}</td>"
-            f"<td>{cell(action.get('incident_id'))}</td>"
-            f"<td>{cell(action.get('target'))}</td>"
-            f"<td>{cell(action.get('status'))}</td>"
-            f"<td>{cell(action.get('timestamp'))}</td>"
-            "</tr>\n"
-        )
-
-    return rows or "<tr><td colspan='5'>No response actions recorded.</td></tr>"
+    return rows or "<tr><td colspan='6'>No response actions recorded.</td></tr>"
 
 
 TEMPLATE = """<!DOCTYPE html>
@@ -196,7 +192,7 @@ TEMPLATE = """<!DOCTYPE html>
 <body>
 
 <h1>Home SOC Dashboard</h1>
-<p class="subtitle">Generated {generated_at}</p>
+<p class="subtitle">Generated {generated_at}. All times are UTC.</p>
 
 <div class="cards">
     <div class="card"><div class="value">{total_alerts}</div><div class="label">Total Alerts</div></div>
@@ -216,13 +212,13 @@ TEMPLATE = """<!DOCTYPE html>
 
 <h2>Recent Incidents</h2>
 <table>
-    <tr><th>Incident ID</th><th>Timestamp</th><th>Severity</th><th>Source IP</th><th>Account</th><th>Status</th></tr>
+    <tr><th>Incident ID</th><th>Last Activity</th><th>Severity</th><th>Finding</th><th>Events</th><th>Source IP</th><th>Account</th><th>Status</th></tr>
     {incident_rows}
 </table>
 
 <h2>Recent Response Actions</h2>
 <table>
-    <tr><th>Action ID</th><th>Incident ID</th><th>Target</th><th>Status</th><th>Timestamp</th></tr>
+    <tr><th>Action ID</th><th>Incident ID</th><th>Action</th><th>Target</th><th>Status</th><th>Timestamp</th></tr>
     {action_rows}
 </table>
 
@@ -234,44 +230,35 @@ TEMPLATE = """<!DOCTYPE html>
 
 
 def generate(config) -> DashboardResult:
-    """Build the dashboard from the current alert, incident, and action logs."""
+    """Build the dashboard from the database."""
 
     limit = config.get("reporting.recent_limit")
 
-    severity_count: Counter = Counter()
-    ip_count: Counter = Counter()
+    with closing(open_database(config)) as conn:
 
-    total_alerts = 0
+        severities = alert_store.count_by_severity(conn)
+        sources = alert_store.top_sources(conn, 10)
+        statuses = incident_store.count_by_status(conn)
+        incidents = incident_store.recent(conn, limit)
+        actions = incident_store.recent_actions(conn, limit)
+        total_actions = incident_store.count_actions(conn)
 
-    for _, message in store.read_alerts(config.alert_log):
-
-        total_alerts += 1
-
-        severity_count[classify(message).name] += 1
-
-        for ip in patterns.find_ips(message):
-            ip_count[ip] += 1
-
-    incidents = store.read_jsonl(config.incident_log)
-
-    actions = store.read_jsonl(config.action_log)
-
-    open_incidents = sum(
-        1 for incident in incidents if incident.get("status") == "open"
-    )
+    total_alerts = sum(severities.values())
+    total_incidents = sum(statuses.values())
+    open_incidents = statuses.get("open", 0)
 
     output = TEMPLATE.format(
-        generated_at=datetime.now().strftime(store.TIMESTAMP_FORMAT),
+        generated_at=when(timefmt.utc_now_db()),
         total_alerts=total_alerts,
-        critical=severity_count.get("CRITICAL", 0),
-        high=severity_count.get("HIGH", 0),
-        medium=severity_count.get("MEDIUM", 0),
-        total_incidents=len(incidents),
+        critical=severities.get("CRITICAL", 0),
+        high=severities.get("HIGH", 0),
+        medium=severities.get("MEDIUM", 0),
+        total_incidents=total_incidents,
         open_incidents=open_incidents,
-        total_actions=len(actions),
-        ip_rows=build_ip_rows(ip_count),
-        incident_rows=build_incident_rows(incidents, limit),
-        action_rows=build_action_rows(actions, limit),
+        total_actions=total_actions,
+        ip_rows=build_ip_rows(sources),
+        incident_rows=build_incident_rows(incidents),
+        action_rows=build_action_rows(actions),
     )
 
     destination = config.dashboard_file
@@ -287,15 +274,15 @@ def generate(config) -> DashboardResult:
 
     logger.info("Total alerts:     %d", total_alerts)
     logger.info(
-        "Total incidents:  %d (%d open)", len(incidents), open_incidents
+        "Total incidents:  %d (%d open)", total_incidents, open_incidents
     )
-    logger.info("Response actions: %d", len(actions))
+    logger.info("Response actions: %d", total_actions)
     logger.info("Dashboard written to %s", destination)
 
     return DashboardResult(
         total_alerts=total_alerts,
-        total_incidents=len(incidents),
+        total_incidents=total_incidents,
         open_incidents=open_incidents,
-        total_actions=len(actions),
+        total_actions=total_actions,
         output_file=str(destination),
     )

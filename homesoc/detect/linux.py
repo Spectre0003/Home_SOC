@@ -137,7 +137,7 @@ def analyze(config) -> LinuxResult:
     )
 
     with closing(open_database(config)) as conn:
-        outcome = record_alerts(config, conn, alerts)
+        outcome = record_alerts(conn, alerts)
 
     return LinuxResult(
         failed_logins=len(failed),

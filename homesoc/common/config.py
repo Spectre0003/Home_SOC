@@ -232,12 +232,6 @@ class Config:
     # Filenames are derived from the log directory rather than being
     # configurable individually — one directory to point at, not nine.
 
-    ALERT_LOG = "alerts.log"
-    INCIDENT_LOG = "incidents.log"
-    ACTION_LOG = "actions.log"
-    CORRELATION_STATE = "correlation_state.txt"
-    INCIDENT_STATE = "incident_state.txt"
-    RESPONSE_STATE = "response_state.txt"
     WINDOWS_WATERMARK = "windows_watermark.json"
 
     def __init__(
@@ -497,30 +491,6 @@ class Config:
         return self._paths["dashboard"]
 
     @property
-    def alert_log(self) -> Path:
-        return self.log_dir / self.ALERT_LOG
-
-    @property
-    def incident_log(self) -> Path:
-        return self.log_dir / self.INCIDENT_LOG
-
-    @property
-    def action_log(self) -> Path:
-        return self.log_dir / self.ACTION_LOG
-
-    @property
-    def correlation_state(self) -> Path:
-        return self.log_dir / self.CORRELATION_STATE
-
-    @property
-    def incident_state(self) -> Path:
-        return self.log_dir / self.INCIDENT_STATE
-
-    @property
-    def response_state(self) -> Path:
-        return self.log_dir / self.RESPONSE_STATE
-
-    @property
     def windows_watermark_state(self) -> Path:
         """The v1.2 watermark file; read once to import it, never written."""
 
@@ -628,9 +598,6 @@ if __name__ == "__main__":
     print("\n[+] Resolved paths:")
     print(f"    home:              {config.home}")
     print(f"    logs:              {config.log_dir}")
-    print(f"    alerts:            {config.alert_log}")
-    print(f"    incidents:         {config.incident_log}")
-    print(f"    actions:           {config.action_log}")
     print(f"    dashboard:         {config.dashboard_file}")
     print(f"    database:          {config.database_path}")
     print(f"    backups:           {config.backup_dir}")
