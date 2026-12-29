@@ -21,3 +21,6 @@ venv/
 *.db-wal
 *.db-shm
 backups/
+
+logs/windows_watermark.json
+*.tar.gz
