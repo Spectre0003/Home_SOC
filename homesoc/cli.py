@@ -66,6 +66,8 @@ def cmd_config(config, args) -> int:
     print(f"  incidents           {config.incident_log}")
     print(f"  actions             {config.action_log}")
     print(f"  dashboard           {config.dashboard_file}")
+    print(f"  database            {config.database_path}")
+    print(f"  backups             {config.backup_dir}")
     print(f"  run log             {config.run_log}")
     print(f"  linux auth log      {config.linux_auth_log}")
 
@@ -83,7 +85,9 @@ def cmd_config(config, args) -> int:
 
     print("\nResponse:")
     print(f"  severities          {sorted(config.response_severities)}")
-    print(f"  windows timezone    {config.windows_timezone}")
+
+    print("\nWindows collection:")
+    print(f"  host                {config.windows_host or '(disabled)'}")
 
     if args.check:
 
@@ -105,6 +109,22 @@ def cmd_config(config, args) -> int:
             problems.append(
                 f"auth log is not readable: {config.linux_auth_log} "
                 "(add your user to the 'adm' group, or use sudo)"
+            )
+
+        # The database is created on first use, so its absence is fine;
+        # what matters is that it can be created or, if it exists,
+        # written to.
+
+        if config.database_path.exists():
+
+            if not os.access(config.database_path, os.W_OK):
+                problems.append(
+                    f"database is not writable: {config.database_path}"
+                )
+
+        elif not os.access(config.database_path.parent, os.W_OK):
+            problems.append(
+                f"cannot create the database in: {config.database_path.parent}"
             )
 
         if config.unknown_keys:
@@ -233,6 +253,187 @@ def cmd_dashboard(config, args) -> int:
     return EXIT_OK
 
 
+def _format_bytes(size: int) -> str:
+
+    if size < 1024:
+        return f"{size} B"
+
+    value = size / 1024
+
+    for unit in ("KiB", "MiB"):
+
+        if value < 1024:
+            return f"{value:.1f} {unit}"
+
+        value /= 1024
+
+    return f"{value:.1f} GiB"
+
+
+def cmd_db(config, args) -> int:
+    """Database management: migrate, status, stats, backup."""
+
+    from homesoc import db
+    from homesoc.db import migrate, stats
+
+    action = args.db_command
+
+    try:
+
+        if action == "status":
+            return _db_status(config, db, migrate)
+
+        if action == "migrate":
+            return _db_migrate(config, db, migrate)
+
+        if action == "stats":
+            return _db_stats(config, db, stats)
+
+        if action == "backup":
+            return _db_backup(config, db, migrate)
+
+    except db.DatabaseNotFound as error:
+        logger.error("%s -- run 'homesoc db migrate' to create it", error)
+        return EXIT_FAILED
+
+    except db.DatabaseError as error:
+        logger.error("%s", error)
+        return EXIT_FAILED
+
+    return EXIT_USAGE
+
+
+def _db_status(config, db, migrate) -> int:
+
+    migrations = migrate.load_migrations()
+
+    if not config.database_path.exists():
+
+        print(f"Database: {config.database_path} (does not exist yet)")
+        print()
+
+        for migration in migrations:
+            print(f"  {migration.version:04d}  {migration.name:<24} pending")
+
+        return EXIT_OK
+
+    conn = db.connect(
+        config.database_path,
+        busy_timeout_ms=config.get("database.busy_timeout_ms"),
+        create=False,
+    )
+
+    try:
+        rows = migrate.status(conn, migrations)
+
+    finally:
+        conn.close()
+
+    print(f"Database: {config.database_path}")
+    print()
+
+    for row in rows:
+
+        when = f"  {row.applied_at}" if row.applied_at else ""
+
+        print(f"  {row.version:04d}  {row.name:<24} {row.state}{when}")
+
+    broken = [
+        row for row in rows
+        if row.state in (migrate.STATE_MODIFIED, migrate.STATE_MISSING)
+    ]
+
+    if broken:
+        logger.error(
+            "%d migration(s) disagree with the database history",
+            len(broken),
+        )
+        return EXIT_FAILED
+
+    return EXIT_OK
+
+
+def _db_migrate(config, db, migrate) -> int:
+
+    config.ensure_directories()
+
+    conn = db.connect(
+        config.database_path,
+        busy_timeout_ms=config.get("database.busy_timeout_ms"),
+    )
+
+    try:
+        result = migrate.migrate(
+            conn,
+            backup_dir=config.backup_dir,
+            keep_backups=config.get("database.backup_keep"),
+        )
+
+    finally:
+        conn.close()
+
+    if not result.applied:
+        logger.info("Database is already up to date")
+        return EXIT_OK
+
+    # Each applied migration was already logged by the runner.
+
+    if result.backup:
+        logger.info("Pre-migration backup: %s", result.backup)
+
+    return EXIT_OK
+
+
+def _db_stats(config, db, stats) -> int:
+
+    conn = db.connect(
+        config.database_path,
+        busy_timeout_ms=config.get("database.busy_timeout_ms"),
+        create=False,
+    )
+
+    try:
+        info = stats.collect(conn, config.database_path)
+
+    finally:
+        conn.close()
+
+    print(f"Database        {info.path}")
+    print(f"Size            {_format_bytes(info.size_bytes)}"
+          f" (+ {_format_bytes(info.wal_bytes)} WAL)")
+    print(f"SQLite          {info.sqlite_version}  journal={info.journal_mode}")
+    print(f"Schema version  {info.schema_version}")
+
+    if info.events_first:
+        print(f"Events span     {info.events_first}  ->  {info.events_last}")
+
+    print("\nRows:")
+
+    for name, count in info.tables.items():
+        print(f"  {name:<22} {count:>10,}")
+
+    return EXIT_OK
+
+
+def _db_backup(config, db, migrate) -> int:
+
+    conn = db.connect(
+        config.database_path,
+        busy_timeout_ms=config.get("database.busy_timeout_ms"),
+        create=False,
+    )
+
+    try:
+        path = migrate.backup_database(conn, config.backup_dir)
+
+    finally:
+        conn.close()
+
+    print(path)
+
+    return EXIT_OK
+
+
 def cmd_run(config, args) -> int:
     """Run the full pipeline."""
 
@@ -274,6 +475,7 @@ COMMANDS = {
     "incidents": (cmd_incidents, "Convert new alerts into incident records"),
     "respond": (cmd_respond, "Generate simulated response actions"),
     "dashboard": (cmd_dashboard, "Regenerate the static HTML dashboard"),
+    "db": (cmd_db, "Manage the SQLite datastore (migrate, status, stats)"),
     "run": (cmd_run, "Run the full pipeline"),
 }
 
@@ -354,6 +556,23 @@ def build_parser() -> argparse.ArgumentParser:
                 default="all",
                 help="Which platform's logs to analyze (default: all)",
             )
+
+        if name == "db":
+
+            db_sub = subparser.add_subparsers(
+                dest="db_command", metavar="ACTION", required=True
+            )
+
+            # Same shared options on every nested level, so
+            # `homesoc db migrate -v` works as well as `homesoc -v db migrate`.
+
+            for action, text in (
+                ("migrate", "Apply pending schema migrations"),
+                ("status", "Show applied and pending migrations"),
+                ("stats", "Show database size and row counts"),
+                ("backup", "Write a consistent backup copy now"),
+            ):
+                db_sub.add_parser(action, parents=[common], help=text)
 
     return parser
 

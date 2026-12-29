@@ -17,3 +17,7 @@ __pycache__/
 *.egg-info/
 .venv/
 venv/
+*.db
+*.db-wal
+*.db-shm
+backups/

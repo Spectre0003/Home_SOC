@@ -52,6 +52,20 @@ DEFAULTS: dict = {
         "home": "~/homesoc",
         "logs": "{home}/logs",
         "dashboard": "{home}/dashboard.html",
+        # Stage 3: the SQLite datastore (ADR 0004). It holds raw log
+        # lines, usernames and source addresses, so it is created
+        # owner-only and must never be committed -- see .gitignore.
+        "database": "{home}/homesoc.db",
+        "backups": "{home}/backups",
+    },
+    "database": {
+        # How long a writer waits on a locked database before giving
+        # up. Only matters once collection and analysis can overlap
+        # (cron, Stage 8); a single interactive run never contends.
+        "busy_timeout_ms": 5000,
+        # Automatic pre-migration backups kept, newest first. Manual
+        # `homesoc db backup` files are never pruned.
+        "backup_keep": 5,
     },
     "collection": {
         "linux": {
@@ -359,6 +373,8 @@ class Config:
             "collection.windows.winrm_port",
             "collection.windows.timeout_seconds",
             "reporting.recent_limit",
+            "database.busy_timeout_ms",
+            "database.backup_keep",
         ]
 
         for key in positive_ints:
@@ -505,6 +521,14 @@ class Config:
         return self.log_dir / self.WINDOWS_WATERMARK
 
     @property
+    def database_path(self) -> Path:
+        return self._paths["database"]
+
+    @property
+    def backup_dir(self) -> Path:
+        return self._paths["backups"]
+
+    @property
     def run_log(self) -> Path:
         return self.log_dir / self.get("logging.filename")
 
@@ -542,6 +566,7 @@ class Config:
         """Create the directories the pipeline writes into."""
 
         self.log_dir.mkdir(parents=True, exist_ok=True)
+        self.database_path.parent.mkdir(parents=True, exist_ok=True)
 
     # -----------------------------------------
     # Typed values
@@ -597,6 +622,8 @@ if __name__ == "__main__":
     print(f"    incidents:         {config.incident_log}")
     print(f"    actions:           {config.action_log}")
     print(f"    dashboard:         {config.dashboard_file}")
+    print(f"    database:          {config.database_path}")
+    print(f"    backups:           {config.backup_dir}")
     print(f"    run log:           {config.run_log}")
     print(f"    linux auth log:    {config.linux_auth_log}")
 

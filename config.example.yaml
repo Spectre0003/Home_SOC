@@ -26,6 +26,26 @@ paths:
   logs: "{home}/logs"
   dashboard: "{home}/dashboard.html"
 
+  # Stage 3: the SQLite datastore and its backups. The database holds
+  # raw log lines, usernames and source IPs -- it is created owner-only
+  # and must never be committed (add *.db, *.db-wal, *.db-shm and
+  # backups/ to .gitignore).
+  database: "{home}/homesoc.db"
+  backups: "{home}/backups"
+
+
+# ---------------------------------------------
+# DATABASE
+# ---------------------------------------------
+
+database:
+  # How long a writer waits on a locked database before giving up.
+  busy_timeout_ms: 5000
+
+  # Automatic pre-migration backups to keep, newest first. Backups made
+  # by `homesoc db backup` are never pruned.
+  backup_keep: 5
+
 
 # ---------------------------------------------
 # COLLECTION
