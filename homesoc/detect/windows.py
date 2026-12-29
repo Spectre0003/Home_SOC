@@ -1,19 +1,11 @@
 """
 Windows Security log analysis.
 
-Rewired for Stage 2 pass 2d to consume normalized Events from
-``homesoc.parse.windows``, which reads named ``EventData`` fields
-instead of rendered message text. See that module for why this is the
-actual fix for the account-anchoring bug (roadmap defect D12) rather
-than a better-anchored version of the same approach — the
-event-ID-dependent anchoring function this module used to call doesn't
-exist any more. There's nothing left to anchor to.
-
-Cross-run collection overlap for Windows (D10) is not addressed here.
-That's a property of the *collector* pulling an overlapping range of
-events on every run, fixed in pass 2e once it becomes incremental. This
-module still only analyzes the single most recent ``windows_*.log``,
-matching v1.0.
+Reads normalized events from the database. Up to v1.2 this looked only
+at the newest collected file, which became wrong once collection was
+incremental: failures split across two pulls were never added together,
+so an account could be attacked slowly without reaching a threshold.
+Every stored event now counts, as it always has on the Linux side.
 """
 
 from __future__ import annotations
@@ -23,8 +15,9 @@ from typing import List, NamedTuple
 
 from homesoc.common import store
 from homesoc.common.log import get_logger
-from homesoc.detect import events
-from homesoc.parse import windows as windows_parser
+from homesoc.db import events as event_store
+from homesoc.ingest import current_database
+from homesoc.parse.event import PLATFORM_WINDOWS
 
 logger = get_logger(__name__)
 
@@ -37,40 +30,27 @@ class WindowsResult(NamedTuple):
     privileged_logins: int
     failed_by_account: Counter
     alerts: List[str]
-    analyzed_file: str
+    files_read: int
 
 
 def analyze(config) -> WindowsResult:
-    """Analyze the most recent Windows Security log."""
+    """Analyze stored Windows logon events and append any alerts."""
 
-    logfile = events.find_latest_windows_log(config)
+    with current_database(config) as conn:
 
-    if logfile is None:
+        stored = event_store.query_events(conn, platform=PLATFORM_WINDOWS)
 
-        return WindowsResult(
-            successful_logins=0,
-            failed_logins=0,
-            privileged_logins=0,
-            failed_by_account=Counter(),
-            alerts=[],
-            analyzed_file="",
+        # 4672 is not an Event; see homesoc.parse.windows.
+
+        privileged_logins = event_store.count_observations(
+            conn, event_store.OBSERVED_PRIVILEGED_LOGON
         )
 
-    logger.info("Analyzing %s", logfile.name)
+        files = event_store.count_files(conn, PLATFORM_WINDOWS)
 
-    text = events.read_text(logfile)
+    failed = [event for event in stored if event.is_failure]
 
-    parsed = windows_parser.parse_windows_security(text)
-
-    failed = [event for event in parsed if event.is_failure]
-
-    succeeded = [event for event in parsed if event.is_success]
-
-    # Not modelled as an Event — see homesoc.parse.windows. A raw count
-    # over the same text, for the same informational purpose v1.0 used
-    # it for.
-
-    privileged_logins = windows_parser.count_privileged_logons(text)
+    succeeded = [event for event in stored if event.is_success]
 
     failed_by_account: Counter = Counter()
 
@@ -83,6 +63,7 @@ def analyze(config) -> WindowsResult:
     # Findings
     # -----------------------------------------
 
+    logger.info("Windows events stored: %d (from %d file(s))", len(stored), files)
     logger.info("Successful logins:    %d", len(succeeded))
     logger.info("Failed logins:        %d", len(failed))
     logger.info("Privileged logons:    %d", privileged_logins)
@@ -168,5 +149,5 @@ def analyze(config) -> WindowsResult:
         privileged_logins=privileged_logins,
         failed_by_account=failed_by_account,
         alerts=alerts,
-        analyzed_file=logfile.name,
+        files_read=files,
     )

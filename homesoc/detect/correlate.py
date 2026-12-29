@@ -1,33 +1,15 @@
 """
 Cross-platform authentication correlation.
 
-Rewired for Stage 2 pass 2d to consume normalized Events instead of
-scanning raw lines with its own regexes. The rule is unchanged: N or
-more failed authentications followed by a success, within a time
+N or more failed authentications followed by a success, within a time
 window, from the same source and account, raises a correlated attack
 alert.
 
-Two things actually change behaviour, both deliberate:
-
-Fingerprints are rebuilt from event_id rather than from hand-formatted
-``ip|account|timestamp|count`` strings. Event now carries a real
-content-addressed identity — leaning on it is simpler and more robust
-than reconstructing one, and it removes the need for the "unknown"
-sentinel string the old scheme depended on to stay stable. The
-consequence: fingerprints computed under the old scheme (whatever is
-currently in correlation_state.txt) will not match new ones for the
-same underlying attack. Any correlation still present in the retained
-logs re-alerts once, on the first run after this lands, then suppresses
-correctly on every run after that. This is an unavoidable, one-time
-cost of the state having been built on data that D1/D2 were inflating
-in the first place — not a new bug.
-
-Both platforms' input now comes pre-deduplicated: Linux via
-``homesoc.detect.events.gather_linux_text``, which collapses duplicate
-lines across every overlapping ``auth_*.log`` before parsing (roadmap
-defect D1). That is what makes the match count behind each fingerprint
-stable run to run, which is what actually fixes D2 — D2 was a symptom
-of D1's inflation, not a separate bug with its own fix.
+Events come from the database, already deduplicated, and in a stable
+order. That stability matters: a correlation's fingerprint is built from
+the content-addressed IDs of its success, first failure and last
+failure, so the same attack produces the same fingerprint every run and
+is reported once.
 """
 
 from __future__ import annotations
@@ -38,9 +20,8 @@ from typing import List, NamedTuple
 
 from homesoc.common import store
 from homesoc.common.log import get_logger
-from homesoc.detect import events
-from homesoc.parse import linux as linux_parser
-from homesoc.parse import windows as windows_parser
+from homesoc.db import events as event_store
+from homesoc.ingest import current_database
 from homesoc.parse.event import ACTION_SSH_LOGIN, ACTION_WINDOWS_LOGON, Event
 
 logger = get_logger(__name__)
@@ -68,33 +49,11 @@ class CorrelationResult(NamedTuple):
 
 
 def gather_events(config) -> List[Event]:
-    """
-    Every correlatable authentication event across both platforms.
+    """Every correlatable authentication event, on both platforms."""
 
-    Linux input is already deduplicated by
-    ``events.gather_linux_text``. Windows only ever reads the single
-    newest collected file (see ``events.find_latest_windows_log``), so
-    it has no equivalent cross-file duplication yet — that's a
-    property of the collector, addressed in pass 2e.
-    """
+    with current_database(config) as conn:
 
-    linux_text = events.gather_linux_text(config)
-
-    linux_events = linux_parser.parse_auth_log(linux_text)
-
-    windows_log = events.find_latest_windows_log(config)
-
-    windows_events = (
-        windows_parser.parse_windows_security(events.read_text(windows_log))
-        if windows_log is not None
-        else []
-    )
-
-    return [
-        event
-        for event in linux_events + windows_events
-        if event.event.action in _CORRELATABLE_ACTIONS
-    ]
+        return event_store.query_events(conn, actions=_CORRELATABLE_ACTIONS)
 
 
 # =============================================
@@ -142,7 +101,7 @@ def fingerprint(success: Event, matching: List[Event]) -> str:
 
     Built from the endpoints' own content-addressed event IDs rather
     than a hand-formatted string of fields. This is stable across runs
-    precisely because the input feeding it is now deduplicated — the
+    precisely because the events feeding it are deduplicated — the
     same real attack produces the same success event, the same first
     failure, and the same last failure every time it's evaluated.
     """

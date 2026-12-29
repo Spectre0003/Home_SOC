@@ -130,7 +130,7 @@ def _event_data_fields(root: ET.Element) -> Dict[str, str]:
     return fields
 
 
-def _parse_system_time(raw: str) -> Optional[datetime]:
+def parse_system_time(raw: str) -> Optional[datetime]:
     """
     Parse a ``TimeCreated SystemTime`` attribute.
 
@@ -224,7 +224,7 @@ def parse_event_xml(xml_line: str) -> Optional[Event]:
     time_created = _find_child(system, "TimeCreated")
 
     timestamp = (
-        _parse_system_time(time_created.get("SystemTime"))
+        parse_system_time(time_created.get("SystemTime"))
         if time_created is not None
         else None
     )

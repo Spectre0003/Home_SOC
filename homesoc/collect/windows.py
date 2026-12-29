@@ -5,8 +5,8 @@ Pulls new events from the Windows endpoint's Security log over WinRM,
 rather than v1.0's model of a script run by hand on the endpoint that
 ``scp``s its own output to the SOC server (ADR 0002). The SOC server
 initiates every collection; the endpoint holds no credential for the
-SOC and keeps no state of its own — the watermark lives here, in
-``homesoc.common.store``.
+SOC and keeps no state of its own — the watermark lives here, in the
+database (``homesoc.db.state``).
 
 A persisted watermark (the highest EventRecordID collected so far)
 means each run asks Windows for only what's new since last time. That
@@ -44,12 +44,13 @@ since none of it ever imported pywinrm to begin with.
 from __future__ import annotations
 
 import re
+from contextlib import closing
 from datetime import datetime
 from typing import List, Optional
 from pathlib import Path
 
-from homesoc.common import store
 from homesoc.common.log import get_logger
+from homesoc.db import open_database, state
 
 logger = get_logger(__name__)
 
@@ -290,7 +291,17 @@ def collect(config) -> Optional[Path]:
 
     max_events = config.get("collection.windows.max_events")
 
-    stored_watermark = store.read_watermark(config.windows_watermark_state, host)
+    # The connection is not held open across the network calls below: a
+    # slow endpoint has no business keeping the database busy.
+
+    with closing(open_database(config)) as conn:
+
+        stored_watermark = state.import_legacy_watermark(
+            conn,
+            config.windows_watermark_state,
+            state.COLLECTOR_WINDOWS,
+            host,
+        )
 
     try:
         client = Client(
@@ -437,9 +448,13 @@ def collect(config) -> Optional[Path]:
     # Only advance the watermark once the file is safely on disk — a
     # failure between the PSRP call and this write must not lose
     # events, the same principle homesoc.collect.linux follows for the
-    # auth log copy.
+    # auth log copy. Ingest is separate: if it fails, the file is still
+    # there and stays pending.
 
-    store.write_watermark(config.windows_watermark_state, host, new_watermark)
+    with closing(open_database(config)) as conn:
+        state.set_watermark(
+            conn, state.COLLECTOR_WINDOWS, host, new_watermark
+        )
 
     logger.info(
         "Collected %d new Windows event(s) into %s (watermark now %d)",

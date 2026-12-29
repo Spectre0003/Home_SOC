@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import copy
 import os
-from datetime import timedelta, timezone
+from datetime import timedelta
 from pathlib import Path
 from typing import Any, Optional
 
@@ -518,6 +518,8 @@ class Config:
 
     @property
     def windows_watermark_state(self) -> Path:
+        """The v1.2 watermark file; read once to import it, never written."""
+
         return self.log_dir / self.WINDOWS_WATERMARK
 
     @property

@@ -1,18 +1,9 @@
 """
 Linux authentication log analysis.
 
-Rewired for Stage 2 pass 2d to consume normalized Events from
-``homesoc.parse.linux`` instead of scanning raw lines itself. The
-regex matching this module carried since Stage 1 — its own copy of
-"what does a failed login line look like" — is gone; the parser is now
-the only place that decides that.
-
-The other change is what actually fixes roadmap defect D1 in the
-running pipeline rather than just demonstrating the fix in isolation:
-``homesoc.detect.events.gather_linux_text()`` deduplicates identical
-lines across every currently-collected ``auth_*.log`` before this
-module counts a single thing. A failed login sitting in five
-overlapping collection copies is counted once, not five times.
+Reads normalized events from the database. Finding files, parsing them
+and removing duplicates all happen once, in ``homesoc.ingest``, so this
+module only decides what the stored events mean.
 
 Thresholds and alert wording are unchanged from v1.0.
 """
@@ -24,9 +15,13 @@ from typing import List, NamedTuple
 
 from homesoc.common import store
 from homesoc.common.log import get_logger
-from homesoc.detect import events
-from homesoc.parse import linux as linux_parser
-from homesoc.parse.event import ACTION_SSH_LOGIN, ACTION_SUDO_AUTH
+from homesoc.db import events as event_store
+from homesoc.ingest import current_database
+from homesoc.parse.event import (
+    ACTION_SSH_LOGIN,
+    ACTION_SUDO_AUTH,
+    PLATFORM_LINUX,
+)
 
 logger = get_logger(__name__)
 
@@ -44,35 +39,32 @@ class LinuxResult(NamedTuple):
 
 
 def analyze(config) -> LinuxResult:
-    """Analyze collected Linux auth logs and append any alerts."""
+    """Analyze stored Linux authentication events and append any alerts."""
 
-    logfiles = events.find_linux_logs(config)
+    with current_database(config) as conn:
 
-    text = events.gather_linux_text(config)
+        stored = event_store.query_events(conn, platform=PLATFORM_LINUX)
 
-    parsed = linux_parser.parse_auth_log(text)
+        sudo_commands = event_store.count_observations(
+            conn, event_store.OBSERVED_SUDO_COMMAND
+        )
+
+        files = event_store.count_files(conn, PLATFORM_LINUX)
 
     failed = [
-        event for event in parsed
+        event for event in stored
         if event.event.action == ACTION_SSH_LOGIN and event.is_failure
     ]
 
     succeeded = [
-        event for event in parsed
+        event for event in stored
         if event.event.action == ACTION_SSH_LOGIN and event.is_success
     ]
 
     sudo_failures = [
-        event for event in parsed
+        event for event in stored
         if event.event.action == ACTION_SUDO_AUTH
     ]
-
-    # count_sudo_commands operates on the same deduplicated text, so
-    # informational counts benefit from the D1 fix too, even though
-    # sudo command execution isn't modelled as an Event (see
-    # homesoc.parse.linux for why).
-
-    sudo_commands = linux_parser.count_sudo_commands(text)
 
     failed_by_ip: Counter = Counter()
 
@@ -85,7 +77,7 @@ def analyze(config) -> LinuxResult:
     # Findings
     # -----------------------------------------
 
-    logger.info("Read %d Linux log file(s)", len(logfiles))
+    logger.info("Linux events stored:  %d (from %d file(s))", len(stored), files)
     logger.info("Failed logins:        %d", len(failed))
     logger.info("Successful logins:    %d", len(succeeded))
     logger.info("Sudo commands:        %d", sudo_commands)
@@ -157,5 +149,5 @@ def analyze(config) -> LinuxResult:
         sudo_failures=len(sudo_failures),
         failed_by_ip=failed_by_ip,
         alerts=alerts,
-        files_read=len(logfiles),
+        files_read=files,
     )

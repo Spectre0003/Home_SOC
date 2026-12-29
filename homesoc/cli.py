@@ -173,6 +173,23 @@ def cmd_collect(config, args) -> int:
     return EXIT_OK if collected else EXIT_FAILED
 
 
+def cmd_ingest(config, args) -> int:
+    """Load collected log files into the database."""
+
+    from contextlib import closing
+
+    from homesoc import ingest
+    from homesoc.db import open_database
+
+    with closing(open_database(config)) as conn:
+        result = ingest.ingest(config, conn)
+
+    if not result.files and not result.failed:
+        logger.info("Nothing new to ingest")
+
+    return EXIT_FAILED if result.failed else EXIT_OK
+
+
 def cmd_analyze(config, args) -> int:
     """Analyze collected logs and raise alerts."""
 
@@ -439,6 +456,7 @@ def cmd_run(config, args) -> int:
 
     stages = [
         ("collect", cmd_collect),
+        ("ingest", cmd_ingest),
         ("analyze", cmd_analyze),
         ("correlate", cmd_correlate),
         ("summary", cmd_summary),
@@ -469,7 +487,8 @@ def cmd_run(config, args) -> int:
 COMMANDS = {
     "config": (cmd_config, "Show and check the resolved configuration"),
     "collect": (cmd_collect, "Collect logs from configured sources"),
-    "analyze": (cmd_analyze, "Analyze collected logs and raise alerts"),
+    "ingest": (cmd_ingest, "Load collected logs into the database"),
+    "analyze": (cmd_analyze, "Analyze stored events and raise alerts"),
     "correlate": (cmd_correlate, "Correlate authentication events"),
     "summary": (cmd_summary, "Summarise the accumulated alert log"),
     "incidents": (cmd_incidents, "Convert new alerts into incident records"),
@@ -635,7 +654,17 @@ def main(argv=None) -> int:
         logger.error("Permission denied: %s", error)
         return EXIT_FAILED
 
-    except Exception:
+    except Exception as error:
+
+        # Expected database problems (locked, damaged, newer than this
+        # code) carry their own explanation; a traceback adds nothing.
+
+        from homesoc.db import DatabaseError
+
+        if isinstance(error, DatabaseError):
+            logger.error("%s", error)
+            return EXIT_FAILED
+
         logger.exception("Unhandled error in '%s'", args.command)
         return EXIT_FAILED
 
