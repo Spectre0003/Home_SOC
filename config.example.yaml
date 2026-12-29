@@ -145,6 +145,17 @@ reporting:
 
 
 # ---------------------------------------------
+# RETENTION
+# ---------------------------------------------
+# Applied only when you run `homesoc db prune` (try --dry-run first).
+# Alerts, incidents and response actions are always kept.
+
+retention:
+  events_days: 90
+  files_days: 14
+
+
+# ---------------------------------------------
 # LOGGING
 # ---------------------------------------------
 

@@ -316,7 +316,7 @@ def _format_bytes(size: int) -> str:
 
 
 def cmd_db(config, args) -> int:
-    """Database management: migrate, status, stats, backup."""
+    """Database management: migrate, status, stats, backup, prune."""
 
     from homesoc import db
     from homesoc.db import migrate, stats
@@ -336,6 +336,9 @@ def cmd_db(config, args) -> int:
 
         if action == "backup":
             return _db_backup(config, db, migrate)
+
+        if action == "prune":
+            return _db_prune(config, args)
 
     except db.DatabaseNotFound as error:
         logger.error("%s -- run 'homesoc db migrate' to create it", error)
@@ -479,6 +482,34 @@ def _db_backup(config, db, migrate) -> int:
     return EXIT_OK
 
 
+def _db_prune(config, args) -> int:
+
+    from homesoc import retention
+
+    result = retention.prune(config, dry_run=args.dry_run)
+
+    print("Would delete:" if args.dry_run else "Deleted:")
+    print(
+        f"  events        {result.events:>8,}   "
+        f"older than {config.get('retention.events_days')} days"
+    )
+    print(f"  observations  {result.observations:>8,}")
+    print(
+        f"  log files     {result.files:>8,}   "
+        f"older than {config.get('retention.files_days')} days, "
+        f"{_format_bytes(result.file_bytes)}"
+    )
+
+    if result.not_ingested:
+        logger.warning(
+            "Kept %d old log file(s) not ingested yet; "
+            "run 'homesoc ingest' first",
+            result.not_ingested,
+        )
+
+    return EXIT_OK
+
+
 def cmd_run(config, args) -> int:
     """Run the full pipeline."""
 
@@ -523,7 +554,7 @@ COMMANDS = {
     "incidents": (cmd_incidents, "Open an incident for each new alert"),
     "respond": (cmd_respond, "Generate simulated response actions"),
     "dashboard": (cmd_dashboard, "Regenerate the static HTML dashboard"),
-    "db": (cmd_db, "Manage the SQLite datastore (migrate, status, stats)"),
+    "db": (cmd_db, "Manage the SQLite datastore (migrate, stats, prune, ...)"),
     "run": (cmd_run, "Run the full pipeline"),
 }
 
@@ -629,6 +660,16 @@ def build_parser() -> argparse.ArgumentParser:
                 ("backup", "Write a consistent backup copy now"),
             ):
                 db_sub.add_parser(action, parents=[common], help=text)
+
+            db_sub.add_parser(
+                "prune",
+                parents=[common],
+                help="Delete events and log files past their retention",
+            ).add_argument(
+                "--dry-run",
+                action="store_true",
+                help="Show what would be deleted without deleting it",
+            )
 
     return parser
 

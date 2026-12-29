@@ -16,11 +16,8 @@ worth of confusion when they happen:
     leaving a zero-byte log that looked like a successful collection of
     an empty journal.
 
-Known limitation, carried over deliberately: this copies the *entire*
-auth log on every run, so a line already collected is collected again,
-and the analyzers count it again (roadmap defect D1). Stage 2 fixes it
-with content-addressed event IDs. Changing it here would alter detection
-counts before there is anything in place to verify them against.
+The *entire* auth log is copied on every run, so consecutive copies
+overlap. That is harmless: ingest stores each distinct line once.
 """
 
 from __future__ import annotations

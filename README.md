@@ -4,7 +4,7 @@ A small, custom Security Operations Center (SOC) lab built to learn and demonstr
 
 ## Current Progress
 
-v1.0 completed the core SOC detection and reporting pipeline. v1.1 restructured that pipeline into an installable, configurable Python package. v1.2 replaced regex-scraped log lines with a normalized event schema and real parsers, and replaced the manual Windows collection script with an automated WinRM pull — verified against real Linux and Windows data, including a live diagnosis and fix of a genuine data-corruption bug.
+v1.0 completed the core SOC detection and reporting pipeline. v1.1 restructured that pipeline into an installable, configurable Python package. v1.2 replaced regex-scraped log lines with a normalized event schema and real parsers, and replaced the manual Windows collection script with an automated WinRM pull — verified against real Linux and Windows data, including a live diagnosis and fix of a genuine data-corruption bug. v1.3 moved everything the pipeline remembers into a SQLite database, so each finding is recorded once however often the pipeline runs.
 
 - Linux log collection
 - Linux authentication and sudo analysis
@@ -12,17 +12,17 @@ v1.0 completed the core SOC detection and reporting pipeline. v1.1 restructured 
 - Windows Security event analysis — now via structured event fields, not rendered text
 - Detection rules
 - Cross-event authentication correlation
-- Persistent correlation state / alert deduplication
-- Central alert logging
+- One alert per finding, updated as the activity continues
 - Alert summary reporting
 - Structured incident/case reporting
 - Automated response (log-only simulated actions)
 - Dashboard/visualization
 - Attack scenario testing (validated end-to-end against both Linux and Windows targets)
 - Installable package with external configuration and a single CLI (v1.1)
-- **Normalized event schema, real parsers, and automated Windows collection (v1.2)**
+- Normalized event schema, real parsers, and automated Windows collection (v1.2)
+- **SQLite datastore with migrations, backups and retention (v1.3)**
 
-**Current stage:** v1.2 complete. See `ROADMAP.md` for the ten-stage plan through v2.0.
+**Current stage:** v1.3 complete. See `ROADMAP.md` for the ten-stage plan through v2.0.
 
 ## Installation
 
@@ -48,9 +48,18 @@ Verify the installation:
 homesoc config --check
 ```
 
+The database is created on the first run. It holds raw log lines, account names and addresses, so keep it out of git:
+
+```text
+*.db
+*.db-wal
+*.db-shm
+backups/
+```
+
 ## Configuration
 
-All paths, thresholds, and timezones live in `config.yaml`. Nothing in the source contains an absolute path or a magic number.
+All paths and thresholds live in `config.yaml`. Nothing in the source contains an absolute path or a magic number.
 
 `config.yaml` is gitignored; `config.example.yaml` is committed and documents every key. Configuration is deep-merged over built-in defaults, so a file naming only the two or three values you want to change is valid — and the pipeline runs correctly with no config file at all.
 
@@ -70,15 +79,19 @@ Key settings:
 
 | Key | Purpose |
 |---|---|
-| `paths.home` | Root for runtime data (logs, dashboard) |
+| `paths.home` | Root for runtime data (database, logs, dashboard) |
+| `paths.database`, `paths.backups` | Database file and its backups |
 | `collection.linux.auth_log` | Source authentication log |
 | `collection.windows.host` | Windows endpoint to pull events from; `null` disables Windows collection |
 | `collection.windows.username` | Dedicated low-privilege account — see Windows Collection Setup below |
 | `collection.windows.max_events` | Bootstrap window and per-call incremental safety cap |
-| `detection.*.threshold` | Per-platform detection thresholds |
+| `detection.linux.*`, `detection.windows.*` | Detection thresholds, applied to one burst of activity |
+| `detection.burst_gap_minutes` | Pause that separates two bursts (default 60) |
 | `correlation.window_minutes` | Correlation time window |
 | `correlation.min_failures` | Failures required before a success correlates |
 | `response.severities` | Which severities trigger a simulated action |
+| `retention.events_days` | Age at which `homesoc db prune` deletes events (default 90) |
+| `retention.files_days` | Age at which it deletes collected log files (default 14) |
 
 The Windows endpoint's password is never required to live in `config.yaml`, even though that file is gitignored — set the `HOMESOC_WINRM_PASSWORD` environment variable instead. It's checked before `collection.windows.password`, which exists purely as a documented fallback.
 
@@ -115,56 +128,45 @@ Kali / Testing
       |
       | attack / test activity
       v
-Windows Endpoint <-------+
-      |                  |  WinRM pull, SOC-initiated (ADR 0002)
-      | Security events  |  no script or credential on the endpoint
-      |                  |
-      +--------+---------+
-               |
-Linux -------->+
-logs           |
-               v
-          Log Storage
-               |
-       +-------+-------+
-       |               |
-       v               v
- Linux Parser    Windows Parser        (homesoc.parse — normalized Events,
-       |               |                no detector touches a raw line)
-       +-------+-------+
-               |
-       +-------+-------+
-       |               |
-       v               v
-Linux Detector   Windows Detector
-       |               |
-       +-------+-------+
-               |
-               v
-        Event Correlator
-               |
-          alerts.log
-               |
-               v
-         Alert Summary
-               |
-               v
-       Incident Generator
-               |
-          incidents.log
-               |
-               v
-       Automated Response
-               |
-          actions.log
-               |
-               v
-      Dashboard Generator
-               |
-          dashboard.html
-               |
-               v
-            Analyst
+Windows Endpoint                Linux (SOC server)
+      |                               |
+      | WinRM pull,                   | auth.log
+      | SOC-initiated (ADR 0002)      |
+      +---------------+---------------+
+                      |
+                      v
+                  Collect          log files, one per collection
+                      |
+                      v
+              Ingest and parse     each file read once
+                      |
+                      v
+      +-------------------------------+
+      |          homesoc.db           |
+      |                               |
+      |   events                      |
+      |     |  detect, correlate      |
+      |     v                         |
+      |   alerts                      |
+      |     |  one incident per alert |
+      |     v                         |
+      |   incidents                   |
+      |     |  severity gate          |
+      |     v                         |
+      |   response actions            |
+      |   (simulated)                 |
+      +---------------+---------------+
+                      |
+          +-----------+-----------+
+          |                       |
+          v                       v
+   homesoc alerts,          dashboard.html
+   homesoc summary                |
+          |                       |
+          +-----------+-----------+
+                      |
+                      v
+                   Analyst
 ```
 
 ## Project Structure
@@ -173,30 +175,42 @@ Linux Detector   Windows Detector
 homesoc/
 |
 +-- homesoc/                     # the installable package
-|   +-- __init__.py
 |   +-- cli.py                   # single entry point, subcommand dispatch
+|   +-- ingest.py                # collected files -> database (v1.3)
+|   +-- retention.py             # deletes old events and log files (v1.3)
 |   |
 |   +-- common/                  # shared across every stage
 |   |   +-- config.py            # configuration loading and validation
-|   |   +-- classification.py    # severity, detection reason, platform
+|   |   +-- severity.py          # severity levels
 |   |   +-- patterns.py          # Linux log regexes and field extraction
 |   |   +-- log.py               # logging setup
-|   |   +-- store.py             # alert, state, JSONL, and watermark I/O
 |   |
-|   +-- parse/                   # raw text/XML -> normalized Event (v1.2)
-|   |   +-- event.py             # the Event schema itself
-|   |   +-- linux.py             # auth.log -> Event
-|   |   +-- windows.py           # Windows Event XML -> Event
+|   +-- db/                      # the SQLite datastore (v1.3)
+|   |   +-- connection.py        # opening the database, transactions
+|   |   +-- migrate.py           # migrations, checksums, backups
+|   |   +-- migrations/*.sql     # the schema, as numbered files
+|   |   +-- events.py            # events and observations
+|   |   +-- alerts.py            # alerts
+|   |   +-- incidents.py         # incidents and response actions
+|   |   +-- state.py             # collector watermarks, retention horizon
+|   |   +-- stats.py             # `homesoc db stats`
+|   |   +-- timefmt.py           # the one timestamp format
+|   |
+|   +-- parse/                   # raw text/XML -> normalized Event
+|   |   +-- event.py
+|   |   +-- linux.py
+|   |   +-- windows.py
 |   |
 |   +-- collect/
 |   |   +-- linux.py
-|   |   +-- windows.py           # WinRM pull over pypsrp, watermarked (v1.2)
+|   |   +-- windows.py           # WinRM pull over pypsrp, incremental
 |   |
 |   +-- detect/
-|   |   +-- events.py            # log discovery, cross-file deduplication
-|   |   +-- linux.py             # consumes parse.linux's Events
-|   |   +-- windows.py           # consumes parse.windows's Events
-|   |   +-- correlate.py         # event_id-based fingerprint (v1.2)
+|   |   +-- rules.py             # rule IDs, severity, ATT&CK technique
+|   |   +-- alerting.py          # bursts, thresholds, recording alerts
+|   |   +-- linux.py
+|   |   +-- windows.py
+|   |   +-- correlate.py
 |   |
 |   +-- report/
 |   |   +-- summary.py
@@ -206,29 +220,55 @@ homesoc/
 |   +-- respond/
 |       +-- actions.py
 |
-+-- scripts/
-|   +-- run_soc.sh               # wrapper around `homesoc run`
-|
++-- tests/
++-- scripts/run_soc.sh           # wrapper around `homesoc run`
++-- docs/decisions/              # architecture decision records
 +-- config.example.yaml
 +-- pyproject.toml
 +-- ROADMAP.md
 +-- CHANGELOG.md
-+-- docs/decisions/              # architecture decision records
 |
++-- homesoc.db                   # generated; never commit
++-- backups/                     # generated; never commit
 +-- dashboard.html               # generated
 +-- logs/                        # generated
     +-- auth_*.log
     +-- journal_*.log
     +-- windows_*.log
-    +-- windows_watermark.json   # incremental collection state (v1.2)
-    +-- alerts.log
-    +-- correlation_state.txt
-    +-- incidents.log
-    +-- incident_state.txt
-    +-- actions.log
-    +-- response_state.txt
     +-- homesoc.log              # run log, rotated
 ```
+
+## Database
+
+Everything the pipeline remembers is in one SQLite file (ADR 0004).
+
+| Table | One row is | Kept unique by |
+|---|---|---|
+| `events` | An authentication event | `event_id`, a hash of the raw log entry |
+| `observations` | A sudo command or a Windows 4672 record, counted but not an event | The same kind of hash |
+| `alerts` | A finding | Rule, entity and start of the activity |
+| `incidents` | The case opened for an alert | `alert_id` |
+| `response_actions` | A simulated response | Incident and action type |
+| `collected_files` | A log file already ingested | File name |
+| `collector_state` | A collector's position, or the retention horizon | Collector and source |
+| `schema_migrations` | An applied migration | Version |
+
+Because uniqueness is enforced by the database, running the pipeline ten times over the same logs gives the same result as running it once.
+
+```bash
+homesoc db status               # applied and pending migrations
+homesoc db stats                # size, row counts, period covered
+homesoc db migrate              # apply pending migrations now
+homesoc db backup               # write a backup now
+homesoc db prune --dry-run      # show what retention would delete
+homesoc db prune                # delete it
+```
+
+**Migrations** apply automatically when the pipeline opens the database, after a backup if it already has history. The newest five automatic backups are kept; ones made with `homesoc db backup` are never deleted.
+
+**Retention** applies only when you run `homesoc db prune`. It deletes old events and old collected log files. Alerts, incidents and response actions are always kept, and a log file that has not been ingested is not deleted. Pruned events are not loaded again if a log still contains them. Existing backups still contain them until you delete those backups.
+
+All stored and displayed times are UTC.
 
 ## Components
 
@@ -240,8 +280,8 @@ Exit codes: `0` success, `1` a stage reported a problem, `2` usage or configurat
 ### `homesoc/common/config.py`
 Loads, merges, and validates configuration; resolves and expands all paths; exposes typed values (correlation window as a `timedelta`, the Windows WinRM password preferring the environment over the file).
 
-### `homesoc/common/classification.py`
-One signature table mapping an alert message to its severity, detection reason, and platform. v1.0 derived these from three separate if-chains across three files, which agreed by coincidence rather than by construction.
+### `homesoc/common/severity.py`
+The ordered severity levels. Which severity an alert has is set by its rule, not worked out from its message text as it was before v1.3.
 
 ### `homesoc/common/patterns.py`
 Linux log regexes and field extraction (timestamp formats, hostname, sudo field parsing, IPv4 validation). The rendered-text Windows parsing this module carried through Stage 1 — the account anchoring, the timezone conversion — was removed in v1.2 once `homesoc.parse.windows` made it dead code; confirmed via a full-codebase search for callers before deletion.
@@ -249,8 +289,14 @@ Linux log regexes and field extraction (timestamp formats, hostname, sudo field 
 ### `homesoc/common/log.py`
 Console output plus a rotating run log. The console honours `--verbose` / `--quiet`; the file always records DEBUG, because the run you need detail from is the one that already happened.
 
-### `homesoc/common/store.py`
-All reading and writing of `alerts.log`, the state files, the JSONL incident and action logs, and — new in v1.2 — the Windows collection watermark (`windows_watermark.json`, keyed by host). State entries are buffered and written on flush, so a run that fails partway does not record work it never completed.
+### `homesoc/db/`
+The datastore. `connection.py` opens the database with the same settings everywhere (owner-only file, write-ahead logging, foreign keys on) and provides explicit transactions. `migrate.py` applies the numbered files in `migrations/`; it refuses to run if an applied file has been edited since, or if the database is newer than the code. The remaining modules hold the queries for one group of tables each, and never commit: the caller decides what belongs in one transaction.
+
+### `homesoc/ingest.py`
+Loads collected files into the database, one transaction per file. It ignores a final line that `auth.log` was still writing when it was copied, and gives syslog lines without a year the right one when they are read in the following January. `analyze` and `correlate` run it themselves, so there is no separate step to forget.
+
+### `homesoc/retention.py`
+Implements `homesoc db prune`, described under Database.
 
 ### `homesoc/parse/event.py`
 The normalized event schema every parser produces and every detector consumes. Grouped like Elastic Common Schema (`event.category`/`action`/`outcome`, `user.name`, `source.ip`) via nested dataclasses. `event_id` is a content-only hash of the raw line or XML document — not the source filename, not a line offset — which is what lets identical events collected in overlapping files collapse to one rather than being counted per copy.
@@ -265,13 +311,25 @@ Reads named `EventData` fields (`TargetUserName`, `IpAddress`, `LogonType`, `Sta
 Collects Linux authentication logs and system journal data into timestamped files. A failed copy or a `journalctl` error is now an error rather than a silent success.
 
 ### `homesoc/collect/windows.py`
-Pulls new Security events from the Windows endpoint over WinRM (`pypsrp`), rather than waiting for a script to be run by hand on the endpoint. A persisted watermark means each collection asks for only what's new since last time; a Security log clear or replacement is detected and recovered from automatically. Events are joined with an XML-illegal delimiter and reconstructed on receipt rather than trusting newlines during transit — PowerShell's own output formatter word-wraps long strings before either transport library involved ever sees them (ADR 0003).
+Pulls new Security events from the Windows endpoint over WinRM (`pypsrp`), rather than waiting for a script to be run by hand on the endpoint. The collector's position, stored in the database, means each collection asks for only what's new since last time; a Security log clear or replacement is detected and recovered from automatically. Events are joined with an XML-illegal delimiter and reconstructed on receipt rather than trusting newlines during transit — PowerShell's own output formatter word-wraps long strings before either transport library involved ever sees them (ADR 0003).
 
-### `homesoc/detect/events.py`
-Log discovery (`find_linux_logs`, `find_latest_windows_log`) and, new in v1.2, `gather_linux_text` — line-level deduplication across every currently-retained `auth_*.log`, which is what actually fixes the duplicate counting that overlapping collections caused. File matching uses this pipeline's exact naming shape and selects by modification time, not filename string order, after a real deployment's leftover files from the old collector proved lexicographic sort insufficient.
+### `homesoc/detect/rules.py`
+The identity of each detection rule: ID, severity, platform, ATT&CK technique and a readable reason. Stage 4's YAML rules will use the same IDs.
+
+| Rule | Severity | Technique |
+|---|---|---|
+| `linux-failed-logins` | MEDIUM | T1110 |
+| `linux-brute-force-source` | HIGH | T1110.001 |
+| `linux-sudo-failure` | MEDIUM | T1548.003 |
+| `windows-failed-logons` | MEDIUM | T1110 |
+| `windows-failed-logons-account` | MEDIUM | T1110.001 |
+| `correlated-failures-then-success` | CRITICAL | T1110 |
+
+### `homesoc/detect/alerting.py`
+Groups events into bursts, applies thresholds, and records the resulting alerts. A burst is activity with no pause longer than `detection.burst_gap_minutes`. If the activity continues, its alert is updated; a later burst is a new alert (ADR 0005).
 
 ### `homesoc/detect/linux.py`
-Consumes `Event` lists from `homesoc.parse.linux` — no regex matching of its own — for:
+Reads stored Linux events and reports on:
 
 - Failed logins
 - Successful logins
@@ -280,7 +338,7 @@ Consumes `Event` lists from `homesoc.parse.linux` — no regex matching of its o
 - Sudo command execution
 
 ### `homesoc/detect/windows.py`
-Consumes `Event` lists from `homesoc.parse.windows`:
+Reads stored Windows events, across every collection rather than only the newest file:
 
 - Event ID 4624 — successful logon
 - Event ID 4625 — failed logon
@@ -302,16 +360,16 @@ Short time window
 Authentication attack pattern
 ```
 
-Correlation state is stored in `correlation_state.txt`. **The fingerprint scheme changed in v1.2** — it's now built from the endpoints' own `event_id`s rather than a hand-formatted `ip|account|timestamp|count` string, which is what makes the count behind it stable once the input is deduplicated. State written before v1.2 will not match; any correlation still present re-alerts once on the first run after upgrading, then suppresses correctly from then on.
+Each success is compared only with the failures inside its own time window, found by binary search. Several logins by one account and source after the same failures are one alert.
 
 ### `homesoc/report/summary.py`
 Total alert count, severity breakdown, top source IPs (flagging any outside RFC1918 space), recent alerts, and a high-level assessment.
 
 ### `homesoc/report/incidents.py`
-Converts new alerts into structured incident records in `incidents.log`, one JSON object per line, with incident ID, timestamp, severity, platform, source IP, target account, failed-attempt count, successful-auth flag, detection reason, originating alert text, and status.
+Opens one incident for each alert that has none. The severity, account, source and event count stay on the alert and are looked up from there, so an incident always reflects its alert's current state.
 
 ### `homesoc/respond/actions.py`
-Generates **log-only, simulated** response actions for incidents meeting the configured severity gate with a known source IP. No firewall rules, `hosts.deny` entries, or other system-level changes are made. The gate and action type are configuration, not constants.
+Generates **log-only, simulated** response actions for incidents meeting the configured severity gate with a known source IP. No firewall rules, `hosts.deny` entries, or other system-level changes are made. The gate and action type are configuration, and the database accepts no status other than `simulated`.
 
 ### `homesoc/report/dashboard.py`
 Writes a single self-contained `dashboard.html` with no external CSS or JS, so it works fully offline. Shows summary counts, top source IPs, and the most recent incidents and response actions.
@@ -329,9 +387,11 @@ Or individual stages:
 
 ```bash
 homesoc collect
+homesoc ingest                  # optional; analyze and correlate do this too
 homesoc analyze                 # both platforms
 homesoc analyze --platform windows
 homesoc correlate
+homesoc alerts --limit 20       # stored alerts, latest activity first
 homesoc summary
 homesoc incidents
 homesoc respond
@@ -401,7 +461,8 @@ Correlated attack alert
 | Documentation | Complete |
 | Package structure and configuration (v1.1) | Complete |
 | Normalized event schema, parsers, WinRM collection (v1.2) | Complete |
-| SQLite datastore (v1.3) | Planned |
+| SQLite datastore (v1.3) | Complete |
+| YAML rule engine (v1.4) | Planned |
 
 ## Testing & Validation
 
@@ -437,19 +498,32 @@ The parser layer (`homesoc/parse/`) was unit-tested extensively against hand-bui
 
 Both bugs were found and fixed live against the real lab, in the order the evidence pointed: diagnose, form a hypothesis, test it, and revise when the test disagreed with the hypothesis (the `pypsrp` swap looked sufficient on paper and wasn't, confirmed by testing it directly rather than assuming).
 
+### v1.3 verification
+
+78 unit tests cover the datastore, ingest, alerting, incidents and retention. Run them with:
+
+```bash
+python -m unittest discover -s tests
+```
+
+Beyond those:
+
+- **Same detections from the same logs.** When storage changed, v1.2 and the new code were run on identical generated logs. Event counts and threshold alerts matched, and all 143 correlations v1.2 had reported were recognised as already known. Alert grouping changed afterwards, deliberately (ADR 0005).
+- **On the real deployment.** 35 collected files became 317 distinct events. The Windows collector carried its position over from the old watermark file and resumed there, fetching the 137 events added since. 98 alert lines and 91 incidents from v1.2 became 4 alerts and 4 incidents, and a second run added none.
+- **Correlation speed.** Matching 100,000 generated events took 0.13 seconds, against roughly 155 seconds estimated for the previous method.
+
 ## Known Limitations / Future Work
 
 This is a learning/portfolio SOC, not a production system. Known gaps, by design or by scope. `ROADMAP.md` tracks each with a defect ID and the stage that addresses it.
 
-- **Repeated alerts become repeated incidents.** The Linux and Windows analyzers have no alert state file and re-append identical alerts each run; incident fingerprints hash the alert line including its timestamp, so each run creates fresh incidents for the same finding. (D3, D4 — Stage 3)
-- **Multiple alerts for one real session aren't grouped.** The correlator evaluates every qualifying successful login independently, so a few quick legitimate reconnects can each raise their own, textually near-identical alert instead of being recognised as one entity. Observed live in this deployment. (D14 — Stage 7)
+- **Slow attacks go undetected.** An attacker who tries less often than `detection.burst_gap_minutes` never forms a burst. (Stage 4)
+- **Different alerts for one attack aren't grouped.** A brute force that succeeds raises a brute-force alert and a correlation alert, and so two incidents. (D14 — Stage 7)
 - **Incident status never transitions.** Every incident defaults to `open`; nothing closes, triages, or re-scores one. (Stage 7)
 - **Response only covers CRITICAL incidents with a known source IP.** Configurable now, but HIGH and MEDIUM incidents get no action by default. (Stage 7)
 - **Response actions are simulated, log-only.** Nothing is wired to a firewall or other enforcement point — a deliberate boundary, not an oversight.
-- **Only the most recent Windows log file is analyzed per run.** Older files are never reprocessed once a newer one exists. (Stage 8)
-- **No log rotation or retention policy** for `alerts.log`, `incidents.log`, or `actions.log`. The run log rotates; the pipeline logs do not. (Stage 3)
-- **No automated tests.** (Stage 5)
-- **Correlation is O(failures × successes)** with no time index. Fine at lab scale, quadratic past it. (D11 — Stage 3)
+- **A failed Windows collection doesn't fail the run.** It is logged as an error, but `homesoc run` still reports "Pipeline complete" if Linux collection worked. (Stage 8)
+- **Retention isn't automatic.** `homesoc db prune` has to be run by hand or scheduled. (Stage 8)
+- **Tests don't run automatically,** and the v1.1 and v1.2 modules have little coverage of their own. (Stage 5)
 - **Detection is threshold-based, not behavioral or ML-driven.** Rules like "5+ failed logins" are simple by design — intentional for a learning project, but worth stating plainly. (Stage 4)
 
 ## Goal

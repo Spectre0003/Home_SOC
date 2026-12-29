@@ -1,5 +1,5 @@
 """
-Collector watermarks: how far each incremental collector has got.
+Small persistent values: collector watermarks and the retention horizon.
 
 A watermark is the highest record ID collected so far from one source.
 v1.2 kept it in ``windows_watermark.json``; that file is now read once,
@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
@@ -97,3 +98,38 @@ def import_legacy_watermark(
     )
 
     return value
+
+
+# =============================================
+# RETENTION
+# =============================================
+#
+# Kept in the same table as a whole number of seconds. Rounded down, so
+# the horizon is never later than the cutoff actually used.
+# =============================================
+
+_RETENTION = ("retention", "events")
+
+
+def set_event_horizon(conn: sqlite3.Connection, cutoff: datetime) -> None:
+    """Remember that events before *cutoff* have been pruned."""
+
+    current = get_watermark(conn, *_RETENTION)
+
+    seconds = int(cutoff.timestamp())
+
+    # Raising the retention period does not bring pruned events back.
+
+    if current is None or seconds > current:
+        set_watermark(conn, *_RETENTION, seconds)
+
+
+def get_event_horizon(conn: sqlite3.Connection) -> Optional[datetime]:
+    """The time before which events are not stored, if ever pruned."""
+
+    seconds = get_watermark(conn, *_RETENTION)
+
+    if seconds is None:
+        return None
+
+    return datetime.fromtimestamp(seconds, timezone.utc)

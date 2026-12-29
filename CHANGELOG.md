@@ -3,6 +3,58 @@
 All notable changes to this project are documented here.
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.3.0] - 2026-12-29
+
+Stage 3 of the v2.0 roadmap: a SQLite datastore replaces the flat files that held
+alerts, incidents, actions and state. Each finding is recorded once, however often
+the pipeline runs.
+
+### Added
+- `homesoc/db/` — connection handling, a migration runner with checksums and
+  automatic backups, and the queries for each table
+- `homesoc/ingest.py` and `homesoc ingest` — loads each collected file once
+- `homesoc/detect/rules.py` — an ID, severity and ATT&CK technique for every rule
+- `homesoc/retention.py` and `homesoc db prune`, with `--dry-run`
+- `homesoc alerts` — stored alerts, latest activity first
+- `homesoc db migrate | status | stats | backup`
+- Configuration: `paths.database`, `paths.backups`, `database.*`, `retention.*`,
+  `detection.burst_gap_minutes`
+- 78 unit tests
+- ADR 0004 (SQLite) and ADR 0005 (alerts as bursts)
+
+### Changed
+- Thresholds apply to one burst of activity instead of to all retained history.
+  Failures more than 60 minutes apart no longer add up
+- Several logins by one account and source after the same failures are one alert
+- Windows analysis covers every collection, not only the newest file. Failures
+  split across two pulls were previously never added together
+- An alert's severity comes from its rule, not from searching its message
+- Incident and action IDs are sequential: `INC-00001`, `ACT-00001`
+- The dashboard shows the finding and event count, and uses UTC
+
+### Fixed
+- **D3** — the analyzers repeated every alert on every run
+- **D4** — each repeated alert opened a new incident
+- **D11** — correlation compared every success with every failure
+- **D14**, in part — reconnects after one attack each raised an alert
+- A line `auth.log` was still writing when copied counted as a separate event
+- Syslog lines without a year, written in December and read in January, were dated
+  a year ahead
+- `homesoc config` crashed on a setting removed in v1.2
+
+### Removed
+- `common/store.py`, `common/classification.py`, `detect/events.py`
+- `alerts.log`, `incidents.log`, `actions.log` and the state files are no longer
+  read or written
+
+### Migration
+- The database is created and migrated on the first run. Nothing needs converting
+- The Windows position is read once from `windows_watermark.json`, so collection
+  continues where v1.2 stopped
+- Old alerts and incidents are not imported. Findings still present in collected
+  logs are detected again, once each. The old files are left in place
+- Add `*.db`, `*.db-wal`, `*.db-shm` and `backups/` to `.gitignore`
+
 ## [1.2.0] - 2026-09-20
 
 Stage 2 of the v2.0 roadmap: a normalized event schema, real parsers for both

@@ -28,7 +28,7 @@ from xml.etree import ElementTree as ET
 from homesoc.common import patterns
 from homesoc.common.log import get_logger
 from homesoc.db import events as event_store
-from homesoc.db import open_database, timefmt, transaction
+from homesoc.db import open_database, state, timefmt, transaction
 from homesoc.db.events import (
     OBSERVED_PRIVILEGED_LOGON,
     OBSERVED_SUDO_COMMAND,
@@ -295,6 +295,19 @@ def ingest_file(conn: sqlite3.Connection, item: CollectedFile) -> int:
         events = windows_parser.parse_windows_security(text)
 
         observations = _privileged_logons(text, item.collected_at)
+
+    # Whatever retention has deleted must not come back from a log that
+    # still contains it.
+
+    horizon = state.get_event_horizon(conn)
+
+    if horizon is not None:
+
+        events = [item for item in events if item.timestamp >= horizon]
+
+        observations = [
+            item for item in observations if item.timestamp >= horizon
+        ]
 
     with transaction(conn):
 

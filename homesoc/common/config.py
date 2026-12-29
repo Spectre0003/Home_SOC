@@ -117,6 +117,12 @@ DEFAULTS: dict = {
     "reporting": {
         "recent_limit": 10,
     },
+    "retention": {
+        # Applied only by `homesoc db prune`. Alerts and incidents are
+        # always kept.
+        "events_days": 90,
+        "files_days": 14,
+    },
     "logging": {
         "level": "INFO",
         "to_file": True,
@@ -373,6 +379,8 @@ class Config:
             "reporting.recent_limit",
             "database.busy_timeout_ms",
             "database.backup_keep",
+            "retention.events_days",
+            "retention.files_days",
         ]
 
         for key in positive_ints:
