@@ -5,17 +5,25 @@ Reads normalized events from the database. Up to v1.2 this looked only
 at the newest collected file, which became wrong once collection was
 incremental: failures split across two pulls were never added together,
 so an account could be attacked slowly without reaching a threshold.
-Every stored event now counts, as it always has on the Linux side.
+Stored events are now counted per burst of activity, whichever pulls
+they arrived in.
 """
 
 from __future__ import annotations
 
 from collections import Counter
+from contextlib import closing
 from typing import List, NamedTuple
 
-from homesoc.common import store
 from homesoc.common.log import get_logger
 from homesoc.db import events as event_store
+from homesoc.db import open_database
+from homesoc.detect import rules
+from homesoc.detect.alerting import (
+    host_of,
+    record_alerts,
+    threshold_alerts,
+)
 from homesoc.ingest import current_database
 from homesoc.parse.event import PLATFORM_WINDOWS
 
@@ -29,12 +37,12 @@ class WindowsResult(NamedTuple):
     failed_logins: int
     privileged_logins: int
     failed_by_account: Counter
-    alerts: List[str]
+    alerts: List[str]  # new this run
     files_read: int
 
 
 def analyze(config) -> WindowsResult:
-    """Analyze stored Windows logon events and append any alerts."""
+    """Analyze stored Windows logon events and record any alerts."""
 
     with current_database(config) as conn:
 
@@ -87,67 +95,41 @@ def analyze(config) -> WindowsResult:
     # Detection rules
     # -----------------------------------------
 
-    alerts: List[str] = []
+    gap = config.burst_gap
 
-    failed_threshold = config.get("detection.windows.failed_login_threshold")
-
-    account_threshold = config.get(
-        "detection.windows.failed_per_account_threshold"
+    alerts = threshold_alerts(
+        rules.WINDOWS_FAILED_LOGONS,
+        failed,
+        key=host_of,
+        threshold=config.get("detection.windows.failed_login_threshold"),
+        gap=gap,
+        message=lambda host, count: (
+            f"Multiple Windows failed login attempts detected "
+            f"({count} attempts)."
+        ),
     )
 
-    # Rule 1 — multiple failed logins overall
+    alerts += threshold_alerts(
+        rules.WINDOWS_FAILED_ACCOUNT,
+        failed,
+        key=lambda event: event.user.name,
+        threshold=config.get("detection.windows.failed_per_account_threshold"),
+        gap=gap,
+        message=lambda account, count: (
+            f"Repeated failed Windows logins detected for account "
+            f"{account} ({count} attempts)."
+        ),
+        user_name=True,
+    )
 
-    if len(failed) >= failed_threshold:
-
-        alerts.append(
-            f"Multiple Windows failed login attempts detected "
-            f"({len(failed)} attempts)."
-        )
-
-    # Rule 2 — repeated failures against one account
-
-    for account, count in failed_by_account.items():
-
-        if count >= account_threshold:
-
-            alerts.append(
-                f"Repeated failed Windows logins detected for account "
-                f"{account} ({count} attempts)."
-            )
-
-    # Rules 3 and 4 were informational in v1.0 and wrote no alert.
-
-    if succeeded:
-        logger.debug(
-            "Successful Windows login activity detected (%d events)",
-            len(succeeded),
-        )
-
-    if privileged_logins:
-        logger.debug(
-            "Windows privileged logon activity detected (%d events)",
-            privileged_logins,
-        )
-
-    for alert in alerts:
-        logger.warning("ALERT %s", alert)
-
-    if alerts:
-
-        store.append_alerts(config.alert_log, alerts)
-
-        logger.info(
-            "Wrote %d alert(s) to %s", len(alerts), config.alert_log.name
-        )
-
-    else:
-        logger.info("No Windows alerts generated")
+    with closing(open_database(config)) as conn:
+        outcome = record_alerts(config, conn, alerts)
 
     return WindowsResult(
         successful_logins=len(succeeded),
         failed_logins=len(failed),
         privileged_logins=privileged_logins,
         failed_by_account=failed_by_account,
-        alerts=alerts,
+        alerts=outcome.new,
         files_read=files,
     )

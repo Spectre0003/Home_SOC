@@ -5,17 +5,25 @@ Reads normalized events from the database. Finding files, parsing them
 and removing duplicates all happen once, in ``homesoc.ingest``, so this
 module only decides what the stored events mean.
 
-Thresholds and alert wording are unchanged from v1.0.
+Thresholds are unchanged from v1.0, but apply to one burst of activity
+(``detection.burst_gap_minutes``) instead of to all history.
 """
 
 from __future__ import annotations
 
 from collections import Counter
+from contextlib import closing
 from typing import List, NamedTuple
 
-from homesoc.common import store
 from homesoc.common.log import get_logger
 from homesoc.db import events as event_store
+from homesoc.db import open_database
+from homesoc.detect import rules
+from homesoc.detect.alerting import (
+    host_of,
+    record_alerts,
+    threshold_alerts,
+)
 from homesoc.ingest import current_database
 from homesoc.parse.event import (
     ACTION_SSH_LOGIN,
@@ -34,12 +42,12 @@ class LinuxResult(NamedTuple):
     sudo_commands: int
     sudo_failures: int
     failed_by_ip: Counter
-    alerts: List[str]
+    alerts: List[str]  # new this run
     files_read: int
 
 
 def analyze(config) -> LinuxResult:
-    """Analyze stored Linux authentication events and append any alerts."""
+    """Analyze stored Linux authentication events and record any alerts."""
 
     with current_database(config) as conn:
 
@@ -93,54 +101,43 @@ def analyze(config) -> LinuxResult:
     # Detection rules
     # -----------------------------------------
 
-    alerts: List[str] = []
+    gap = config.burst_gap
 
-    failed_threshold = config.get("detection.linux.failed_login_threshold")
+    alerts = threshold_alerts(
+        rules.LINUX_FAILED_LOGINS,
+        failed,
+        key=host_of,
+        threshold=config.get("detection.linux.failed_login_threshold"),
+        gap=gap,
+        message=lambda host, count: (
+            f"Multiple failed login attempts detected ({count} attempts)."
+        ),
+    )
 
-    ip_threshold = config.get("detection.linux.bruteforce_per_ip_threshold")
+    alerts += threshold_alerts(
+        rules.LINUX_BRUTE_FORCE_SOURCE,
+        failed,
+        key=lambda event: event.source.ip,
+        threshold=config.get("detection.linux.bruteforce_per_ip_threshold"),
+        gap=gap,
+        message=lambda ip, count: (
+            f"Brute-force activity detected from {ip} "
+            f"({count} failed login attempts)."
+        ),
+        source_ip=True,
+    )
 
-    # Rule 1 — multiple failed logins overall
+    alerts += threshold_alerts(
+        rules.LINUX_SUDO_FAILURE,
+        sudo_failures,
+        key=host_of,
+        threshold=1,
+        gap=gap,
+        message=lambda host, count: "Sudo authentication failure detected.",
+    )
 
-    if len(failed) >= failed_threshold:
-
-        alerts.append("Multiple failed login attempts detected.")
-
-    # Rule 2 — brute force from a single source
-
-    for ip, count in failed_by_ip.items():
-
-        if count >= ip_threshold:
-
-            alerts.append(
-                f"Brute-force activity detected from {ip} "
-                f"({count} failed login attempts)."
-            )
-
-    # Rule 3 — sudo authentication failure
-
-    if sudo_failures:
-
-        alerts.append("Sudo authentication failure detected.")
-
-    # Rules 4 and 5 were informational in v1.0 and wrote no alert.
-
-    if succeeded:
-        logger.debug("Successful SSH/login activity detected.")
-
-    if sudo_commands:
-        logger.debug("Sudo command execution detected.")
-
-    for alert in alerts:
-        logger.warning("ALERT %s", alert)
-
-    if alerts:
-
-        store.append_alerts(config.alert_log, alerts)
-
-        logger.info("Wrote %d alert(s) to %s", len(alerts), config.alert_log.name)
-
-    else:
-        logger.info("No Linux alerts generated")
+    with closing(open_database(config)) as conn:
+        outcome = record_alerts(config, conn, alerts)
 
     return LinuxResult(
         failed_logins=len(failed),
@@ -148,6 +145,6 @@ def analyze(config) -> LinuxResult:
         sudo_commands=sudo_commands,
         sudo_failures=len(sudo_failures),
         failed_by_ip=failed_by_ip,
-        alerts=alerts,
+        alerts=outcome.new,
         files_read=files,
     )

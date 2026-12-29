@@ -5,22 +5,27 @@ N or more failed authentications followed by a success, within a time
 window, from the same source and account, raises a correlated attack
 alert.
 
-Events come from the database, already deduplicated, and in a stable
-order. That stability matters: a correlation's fingerprint is built from
-the content-addressed IDs of its success, first failure and last
-failure, so the same attack produces the same fingerprint every run and
-is reported once.
+Each success is compared only with the failures inside its own window,
+found by binary search, instead of with every failure ever seen (roadmap
+defect D11). Successes that follow the same failures are one finding: an
+attacker who gets in and reconnects twice is one compromise, not three.
 """
 
 from __future__ import annotations
 
 import hashlib
+from bisect import bisect_left
+from contextlib import closing
 from datetime import timedelta
-from typing import List, NamedTuple
+from typing import Dict, List, NamedTuple, Optional, Tuple
 
 from homesoc.common import store
 from homesoc.common.log import get_logger
 from homesoc.db import events as event_store
+from homesoc.db import open_database
+from homesoc.db.alerts import Alert
+from homesoc.detect import rules
+from homesoc.detect.alerting import record_alerts
 from homesoc.ingest import current_database
 from homesoc.parse.event import ACTION_SSH_LOGIN, ACTION_WINDOWS_LOGON, Event
 
@@ -116,92 +121,162 @@ def fingerprint(success: Event, matching: List[Event]) -> str:
 # =============================================
 
 
+class Match(NamedTuple):
+    """One success and the failures that led up to it."""
+
+    success: Event
+    failures: List[Event]
+
+
+def find_matches(
+    failures: List[Event],
+    successes: List[Event],
+    window: timedelta,
+    min_failures: int,
+) -> List[Match]:
+    """
+    Every success preceded by at least *min_failures* matching failures.
+
+    Both lists must be in time order.
+    """
+
+    times = [failure.timestamp for failure in failures]
+
+    found: List[Match] = []
+
+    for success in successes:
+
+        begin = bisect_left(times, success.timestamp - window)
+        end = bisect_left(times, success.timestamp)
+
+        matching = [
+            failure
+            for failure in failures[begin:end]
+            if matches(success, failure, window)
+        ]
+
+        if len(matching) >= min_failures:
+            found.append(Match(success, matching))
+
+    return found
+
+
+def group_matches(found: List[Match]) -> List[List[Match]]:
+    """
+    Combine matches for one user and source whose time spans overlap.
+
+    A match spans from its first failure to its success. The next
+    success overlaps when its own window reaches back into that span.
+    """
+
+    groups: List[List[Match]] = []
+
+    latest: Dict[Tuple[Optional[str], Optional[str]], List[Match]] = {}
+
+    for match in found:
+
+        entity = (match.success.user.name, match.success.source.ip)
+
+        group = latest.get(entity)
+
+        if (
+            group is not None
+            and match.failures[0].timestamp <= group[-1].success.timestamp
+        ):
+            group.append(match)
+            continue
+
+        latest[entity] = [match]
+        groups.append(latest[entity])
+
+    return groups
+
+
+def to_alert(group: List[Match]) -> Alert:
+    """The alert describing one group of matches."""
+
+    rule = rules.CORRELATED_COMPROMISE
+
+    first = group[0].success
+
+    user, ip = first.user.name, first.source.ip
+
+    count = len(
+        {failure.event_id for match in group for failure in match.failures}
+    )
+
+    return Alert(
+        rule_id=rule.rule_id,
+        entity_key=f"{user or 'unknown'}@{ip or 'unknown'}",
+        window_start=group[0].failures[0].timestamp,
+        last_event_at=group[-1].success.timestamp,
+        severity=rule.severity.name,
+        platform=rule.platform,
+        event_count=count,
+        message=(
+            f"Authentication attack pattern detected: "
+            f"{count} failed login attempts "
+            f"followed by a successful login "
+            f"for account {user or 'unknown'} "
+            f"from {ip or 'unknown'}."
+        ),
+        user_name=user,
+        source_ip=ip,
+    )
+
+
 def correlate(config) -> CorrelationResult:
-    """Correlate authentication events and append any new alerts."""
+    """Correlate authentication events and record any alerts."""
 
     gathered = gather_events(config)
 
-    failures = sorted(
-        (event for event in gathered if event.is_failure),
-        key=lambda event: event.timestamp,
-    )
+    failures = [event for event in gathered if event.is_failure]
 
-    successes = sorted(
-        (event for event in gathered if event.is_success),
-        key=lambda event: event.timestamp,
-    )
+    successes = [event for event in gathered if event.is_success]
 
     logger.info("Failed authentication events:     %d", len(failures))
     logger.info("Successful authentication events: %d", len(successes))
 
-    state = store.StateFile(config.correlation_state)
-
-    window = config.correlation_window
-
-    min_failures = config.get("correlation.min_failures")
-
-    alerts: List[str] = []
-
-    suppressed = 0
-
-    for success in successes:
-
-        matching = [
-            failure
-            for failure in failures
-            if matches(success, failure, window)
-        ]
-
-        if len(matching) < min_failures:
-            continue
-
-        key = fingerprint(success, matching)
-
-        if key in state:
-            suppressed += 1
-            continue
-
-        state.add(key)
-
-        alert = (
-            f"Authentication attack pattern detected: "
-            f"{len(matching)} failed login attempts "
-            f"followed by a successful login "
-            f"for account {success.user.name or 'unknown'} "
-            f"from {success.source.ip or 'unknown'}."
+    groups = group_matches(
+        find_matches(
+            failures,
+            successes,
+            config.correlation_window,
+            config.get("correlation.min_failures"),
         )
+    )
 
-        logger.warning("ALERT %s", alert)
+    # Correlations v1.2 reported are listed by fingerprint in
+    # correlation_state.txt. They are stored like any other, but not
+    # announced again. The file is only read; the database replaces it.
+
+    reported = set(store.read_lines(config.correlation_state))
+
+    alerts = []
+
+    known = set()
+
+    for group in groups:
+
+        alert = to_alert(group)
 
         alerts.append(alert)
 
-    # -----------------------------------------
-    # Persist
-    # -----------------------------------------
+        if all(
+            fingerprint(match.success, match.failures) in reported
+            for match in group
+        ):
+            known.add(alert)
 
-    if alerts:
+    with closing(open_database(config)) as conn:
 
-        store.append_alerts(config.alert_log, alerts)
-
-        state.flush()
-
-        logger.info(
-            "Wrote %d correlation alert(s) to %s",
-            len(alerts),
-            config.alert_log.name,
-        )
-
-    else:
-        logger.info("No new correlated authentication attacks detected")
-
-    if suppressed:
-        logger.info(
-            "%d correlation(s) already reported and suppressed", suppressed
+        outcome = record_alerts(
+            config, conn, alerts, already_reported=known.__contains__
         )
 
     return CorrelationResult(
         failed_events=len(failures),
         successful_events=len(successes),
-        alerts=alerts,
-        suppressed=suppressed,
+        alerts=outcome.new,
+        suppressed=outcome.unchanged,
     )

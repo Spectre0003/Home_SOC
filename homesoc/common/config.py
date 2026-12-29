@@ -94,6 +94,9 @@ DEFAULTS: dict = {
         },
     },
     "detection": {
+        # Failures further apart than this belong to separate bursts.
+        # Thresholds below apply within one burst.
+        "burst_gap_minutes": 60,
         "linux": {
             "failed_login_threshold": 5,
             "bruteforce_per_ip_threshold": 5,
@@ -367,6 +370,7 @@ class Config:
             "detection.linux.bruteforce_per_ip_threshold",
             "detection.windows.failed_login_threshold",
             "detection.windows.failed_per_account_threshold",
+            "detection.burst_gap_minutes",
             "correlation.window_minutes",
             "correlation.min_failures",
             "collection.windows.max_events",
@@ -573,6 +577,10 @@ class Config:
     # -----------------------------------------
     # Typed values
     # -----------------------------------------
+
+    @property
+    def burst_gap(self) -> timedelta:
+        return timedelta(minutes=self.get("detection.burst_gap_minutes"))
 
     @property
     def correlation_window(self) -> timedelta:

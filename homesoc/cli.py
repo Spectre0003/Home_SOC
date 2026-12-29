@@ -230,6 +230,37 @@ def cmd_correlate(config, args) -> int:
     return EXIT_OK
 
 
+def cmd_alerts(config, args) -> int:
+    """List the most recently active alerts."""
+
+    from contextlib import closing
+
+    from homesoc.db import alerts, open_database
+
+    limit = args.limit or config.get("reporting.recent_limit")
+
+    with closing(open_database(config)) as conn:
+        rows = alerts.recent(conn, limit)
+        total = alerts.count(conn)
+
+    if not rows:
+        print("No alerts recorded")
+        return EXIT_OK
+
+    print(f"{len(rows)} of {total} alert(s), latest activity first (UTC):\n")
+
+    for row in rows:
+
+        start = row["window_start"][:19].replace("T", " ")
+        last = row["last_event_at"][:19].replace("T", " ")
+
+        print(f"  #{row['id']:<5}{row['severity']:<9}{row['rule_id']}")
+        print(f"        {start}  ->  {last}")
+        print(f"        {row['message']}\n")
+
+    return EXIT_OK
+
+
 def cmd_summary(config, args) -> int:
     """Summarise the accumulated alert log."""
 
@@ -490,6 +521,7 @@ COMMANDS = {
     "ingest": (cmd_ingest, "Load collected logs into the database"),
     "analyze": (cmd_analyze, "Analyze stored events and raise alerts"),
     "correlate": (cmd_correlate, "Correlate authentication events"),
+    "alerts": (cmd_alerts, "List the most recent alerts"),
     "summary": (cmd_summary, "Summarise the accumulated alert log"),
     "incidents": (cmd_incidents, "Convert new alerts into incident records"),
     "respond": (cmd_respond, "Generate simulated response actions"),
@@ -574,6 +606,14 @@ def build_parser() -> argparse.ArgumentParser:
                 choices=("all", "linux", "windows"),
                 default="all",
                 help="Which platform's logs to analyze (default: all)",
+            )
+
+        if name == "alerts":
+            subparser.add_argument(
+                "--limit",
+                type=int,
+                metavar="N",
+                help="How many to show (default: reporting.recent_limit)",
             )
 
         if name == "db":

@@ -1,0 +1,125 @@
+"""
+Storing alerts so that one finding stays one row.
+
+As in :mod:`homesoc.db.events`, nothing here commits; the caller owns
+the transaction.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from datetime import datetime
+from typing import List, NamedTuple, Optional
+
+from homesoc.db import timefmt
+
+
+CREATED = "created"
+UPDATED = "updated"
+UNCHANGED = "unchanged"
+
+
+class Alert(NamedTuple):
+    """One finding, as produced by a detector."""
+
+    rule_id: str
+    entity_key: str
+    window_start: datetime
+    last_event_at: datetime
+    severity: str
+    platform: str
+    event_count: int
+    message: str
+    user_name: Optional[str] = None
+    source_ip: Optional[str] = None
+
+
+def record(conn: sqlite3.Connection, alert: Alert) -> str:
+    """
+    Store *alert*, or fold it into the stored alert it continues.
+
+    A stored alert is the same finding when rule and entity match and
+    the two time spans overlap. Matching on overlap instead of an exact
+    ``window_start`` covers events that arrive late and move the start
+    of a burst earlier: that is still one burst.
+
+    An update only ever widens. Once old events are pruned, the same
+    burst is recomputed from fewer of them, and the stored alert must
+    keep describing what was originally seen.
+    """
+
+    start = timefmt.to_db(alert.window_start)
+    last = timefmt.to_db(alert.last_event_at)
+    now = timefmt.utc_now_db()
+
+    row = conn.execute(
+        "SELECT id, window_start, last_event_at, event_count FROM alerts "
+        "WHERE rule_id = ? AND entity_key = ? "
+        "AND window_start <= ? AND last_event_at >= ? "
+        "ORDER BY window_start LIMIT 1",
+        (alert.rule_id, alert.entity_key, last, start),
+    ).fetchone()
+
+    if row is None:
+
+        conn.execute(
+            "INSERT INTO alerts (rule_id, entity_key, window_start, "
+            "last_event_at, severity, platform, user_name, source_ip, "
+            "event_count, message, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                alert.rule_id,
+                alert.entity_key,
+                start,
+                last,
+                alert.severity,
+                alert.platform,
+                alert.user_name,
+                alert.source_ip,
+                alert.event_count,
+                alert.message,
+                now,
+                now,
+            ),
+        )
+
+        return CREATED
+
+    grew = alert.event_count > row["event_count"]
+
+    if not (grew or start < row["window_start"] or last > row["last_event_at"]):
+        return UNCHANGED
+
+    conn.execute(
+        "UPDATE alerts SET window_start = min(window_start, ?), "
+        "last_event_at = max(last_event_at, ?), "
+        "event_count = max(event_count, ?), "
+        "message = CASE WHEN ? THEN ? ELSE message END, "
+        "updated_at = ? WHERE id = ?",
+        (
+            start,
+            last,
+            alert.event_count,
+            int(grew),
+            alert.message,
+            now,
+            row["id"],
+        ),
+    )
+
+    return UPDATED
+
+
+def recent(conn: sqlite3.Connection, limit: int) -> List[sqlite3.Row]:
+    """The *limit* alerts with the latest activity, newest first."""
+
+    return conn.execute(
+        "SELECT * FROM alerts ORDER BY last_event_at DESC, id DESC LIMIT ?",
+        (limit,),
+    ).fetchall()
+
+
+def count(conn: sqlite3.Connection) -> int:
+    """Number of stored alerts."""
+
+    return conn.execute("SELECT COUNT(*) FROM alerts").fetchone()[0]

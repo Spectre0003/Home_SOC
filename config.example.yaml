@@ -102,6 +102,10 @@ collection:
 
 detection:
 
+  # Failed logins further apart than this count as separate bursts. Each
+  # threshold below applies within one burst, and one burst is one alert.
+  burst_gap_minutes: 60
+
   linux:
     failed_login_threshold: 5
     bruteforce_per_ip_threshold: 5
