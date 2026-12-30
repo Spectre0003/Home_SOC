@@ -4,9 +4,9 @@
 
 The Home SOC has completed its full pipeline — collection, analysis, detection, correlation, alerting, incident reporting, automated response, dashboard, and end-to-end attack scenario testing against both Linux and Windows targets.
 
-v1.1 restructured that pipeline into an installable Python package with external configuration, shared libraries, structured logging, and a single CLI. v1.2 replaced regex-scraped log lines with a normalized event schema and real parsers for both platforms, and replaced the manual, push-based Windows collector with an automated WinRM pull. Both were verified against real Linux and Windows data — the Windows side required a live diagnosis and fix of a genuine output-corruption bug, documented in ADR 0003. v1.3 replaced the flat files that held alerts, incidents, actions and state with a SQLite database. v1.4 replaced the hardcoded detectors with a rule engine and a set of YAML rules. v1.5 added continuous integration and a structural log parser.
+v1.1 restructured that pipeline into an installable Python package with external configuration, shared libraries, structured logging, and a single CLI. v1.2 replaced regex-scraped log lines with a normalized event schema and real parsers for both platforms, and replaced the manual, push-based Windows collector with an automated WinRM pull. Both were verified against real Linux and Windows data — the Windows side required a live diagnosis and fix of a genuine output-corruption bug, documented in ADR 0003. v1.3 replaced the flat files that held alerts, incidents, actions and state with a SQLite database. v1.4 replaced the hardcoded detectors with a rule engine and a set of YAML rules. v1.5 added continuous integration and a structural log parser. v1.6 added context and risk scores to alerts.
 
-**Current phase:** v1.5 complete. Stage 6 (enrichment and risk scoring) is next. See `ROADMAP.md`.
+**Current phase:** v1.6 complete. Stage 7 (incident lifecycle) is next. See `ROADMAP.md`.
 
 ## 2. Architecture
 
@@ -37,6 +37,7 @@ Windows Endpoint                Linux (SOC server)
       |     |  rule engine            |
       |     v                         |
       |   alerts                      |
+      |     |  context, risk score    |
       |     |  one incident per alert |
       |     v                         |
       |   incidents                   |
@@ -151,6 +152,11 @@ homesoc/
 |   +-- detect/
 |   |   +-- engine.py            # runs the rules over stored events
 |   |
+|   +-- enrich/                  # context and risk scores (v1.6)
+|   |   +-- context.py           # your machines, accounts, blocklist
+|   |   +-- scoring.py           # the risk score
+|   |   +-- attack.py            # ATT&CK coverage
+|   |
 |   +-- report/
 |   |   +-- summary.py
 |   |   +-- incidents.py
@@ -257,6 +263,24 @@ Validation covers threshold ranges, severity names, WinRM port range and auth me
 - Updates only widen an alert, so deleting old events never changes what was reported.
 - `homesoc alerts` and `report/summary.py` present them.
 
+### Enrichment
+```text
+ config.yaml                    stored events           earlier alerts
+ machines, accounts,            was this source         was this source
+ blocklist                      new or usual?           behind one?
+       |                              |                       |
+       +------------------------------+-----------------------+
+                                      |
+                                      v
+                 severity  --->  risk score, with reasons
+```
+
+- `enrich/scoring.py` runs after the rules, over every stored alert. The score is a sum of points for known facts, and the list of facts is stored with it (ADR 0007).
+- Whether a source was new or usual is stored when the alert is raised, because retention deletes the events that show it. The rest is recalculated each run.
+- The score sets the order in `homesoc alerts --by-risk` and on the dashboard. It hides nothing, and response actions still depend on severity.
+- `enrich/attack.py` lists the techniques the enabled rules cover, and exports them for the ATT&CK Navigator.
+- Nothing is looked up online.
+
 ### Incident Reporting
 - `report/incidents.py` opens one incident per alert, enforced by a UNIQUE constraint (D4).
 - An incident holds its status; everything else is read from its alert.
@@ -330,8 +354,9 @@ Validation covers threshold ranges, severity names, WinRM port range and auth me
 | Stage 2 — event schema, parsers, Windows collection redesign (v1.2) | Complete |
 | Stage 3 — SQLite datastore (v1.3) | Complete |
 | Stage 4 — YAML rule engine (v1.4) | Complete |
-| **Stage 5 — test suite and CI (v1.5)** | **Complete** |
-| Stage 6 — enrichment and risk scoring | Planned |
+| Stage 5 — test suite and CI (v1.5) | Complete |
+| **Stage 6 — enrichment and risk scoring (v1.6)** | **Complete** |
+| Stage 7 — incident lifecycle | Planned |
 
 ## 8. Attack Scenario Testing Summary
 

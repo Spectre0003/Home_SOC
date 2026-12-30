@@ -349,6 +349,46 @@ def cmd_rules(config, args) -> int:
     return EXIT_OK
 
 
+def cmd_coverage(config, args) -> int:
+    """Show which ATT&CK techniques the enabled rules look for."""
+
+    import json
+    from pathlib import Path
+
+    from homesoc.enrich import attack
+    from homesoc.rules import loader
+
+    covered = attack.coverage(loader.load(config))
+
+    if args.layer:
+
+        layer = json.dumps(attack.navigator_layer(covered), indent=2)
+
+        Path(args.layer).write_text(layer + "\n", encoding="utf-8")
+
+        print(f"Layer written to {args.layer}")
+        print("Open it at https://mitre-attack.github.io/attack-navigator/")
+        print("with Open Existing Layer, Upload from local.")
+
+        return EXIT_OK
+
+    activity = _rule_activity(config)
+
+    for item in covered:
+
+        print(f"  {item.technique:<11}{item.name or ''}".rstrip())
+
+        for rule in item.rules:
+
+            total = activity.get(rule.rule_id, (0, ""))[0]
+
+            print(f"      {rule.rule_id:<34}{total:>5} alert(s)")
+
+    print(f"\n{len(covered)} ATT&CK technique(s) covered")
+
+    return EXIT_OK
+
+
 def _format_bytes(size: int) -> str:
 
     if size < 1024:
@@ -604,6 +644,7 @@ COMMANDS = {
     "respond": (cmd_respond, "Generate simulated response actions"),
     "dashboard": (cmd_dashboard, "Regenerate the static HTML dashboard"),
     "rules": (cmd_rules, "List or check the detection rules"),
+    "coverage": (cmd_coverage, "Show which ATT&CK techniques are detected"),
     "db": (cmd_db, "Manage the SQLite datastore (migrate, stats, prune, ...)"),
     "run": (cmd_run, "Run the full pipeline"),
 }
@@ -699,6 +740,13 @@ def build_parser() -> argparse.ArgumentParser:
                 "--by-risk",
                 action="store_true",
                 help="Highest risk first, instead of latest",
+            )
+
+        if name == "coverage":
+            subparser.add_argument(
+                "--layer",
+                metavar="FILE",
+                help="Write a layer file for MITRE's ATT&CK Navigator",
             )
 
         if name == "rules":

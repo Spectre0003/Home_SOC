@@ -19,8 +19,9 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections import defaultdict
 from datetime import timedelta
-from typing import List, Mapping, Optional, Tuple
+from typing import Dict, List, Mapping, Optional, Tuple
 
 from homesoc.common.log import get_logger
 from homesoc.common.patterns import SCOPE_PUBLIC, scope_of
@@ -47,8 +48,15 @@ UNIMPORTANT_MACHINE = -10
 PRIVILEGED_ACCOUNT = 10
 PUBLIC_SOURCE = 10
 BLOCKED_SOURCE = 20
+REPEAT_SOURCE = 10
 NEW_SOURCE = 5
 USUAL_SOURCE = -15
+
+# Alerts serious enough to count against their source later on. One attack
+# raises several alerts at about the same time; those do not count
+# against each other.
+SERIOUS = ("HIGH", "CRITICAL")
+SEPARATE_ATTACK = timedelta(hours=1)
 
 # =============================================
 # HISTORY
@@ -97,13 +105,39 @@ def source_history(conn: sqlite3.Connection, alert: Mapping) -> str:
     return SOURCE_SEEN if seen else SOURCE_NEW
 
 
+def is_repeat_source(alert: Mapping, others: List[Mapping]) -> bool:
+    """Whether the alert's source was behind an earlier, serious alert."""
+
+    if alert["source_ip"] is None:
+        return False
+
+    limit = timefmt.to_db(
+        timefmt.from_db(alert["window_start"]) - SEPARATE_ATTACK
+    )
+
+    return any(
+        other["source_ip"] == alert["source_ip"]
+        and other["severity"] in SERIOUS
+        and other["last_event_at"] < limit
+        for other in others
+    )
+
+
 # =============================================
 # SCORING
 # =============================================
 
 
-def score(alert: Mapping, context: Context) -> Tuple[int, List[Factor]]:
-    """The risk score of an alert, and the factors that add up to it."""
+def score(
+    alert: Mapping, context: Context, repeat_source: bool = False
+) -> Tuple[int, List[Factor]]:
+    """
+    The risk score of an alert, and the factors that add up to it.
+
+    *repeat_source* is the result of :func:`is_repeat_source`. It rules
+    out trust in a usual source: someone who guessed a password and kept
+    using it has regular logins too.
+    """
 
     severity = alert["severity"]
 
@@ -146,7 +180,10 @@ def score(alert: Mapping, context: Context) -> Tuple[int, List[Factor]]:
     if scope_of(alert["source_ip"]) == SCOPE_PUBLIC:
         factors.append(("source on the internet", PUBLIC_SOURCE))
 
-    if alert["source_history"] == SOURCE_NEW:
+    if repeat_source:
+        factors.append(("source of an earlier attack", REPEAT_SOURCE))
+
+    elif alert["source_history"] == SOURCE_NEW:
         factors.append(("source never seen before", NEW_SOURCE))
 
     elif alert["source_history"] == SOURCE_USUAL:
@@ -160,10 +197,14 @@ def score(alert: Mapping, context: Context) -> Tuple[int, List[Factor]]:
 def explain(factors: List[Factor]) -> str:
     """Factors as one line: ``high severity 65, privileged account +10``."""
 
-    return ", ".join(
-        f"{text} {points}" if index == 0 else f"{text} {points:+d}"
-        for index, (text, points) in enumerate(factors)
+    text = ", ".join(
+        f"{fact} {points}" if index == 0 else f"{fact} {points:+d}"
+        for index, (fact, points) in enumerate(factors)
     )
+
+    over = sum(points for _, points in factors) > 100
+
+    return f"{text} (limited to 100)" if over else text
 
 
 def factors_of(row: Mapping) -> List[Factor]:
@@ -183,14 +224,25 @@ def update_all(conn: sqlite3.Connection, context: Context) -> int:
 
     changed = 0
 
-    for row in alert_store.all_alerts(conn):
+    rows = alert_store.all_alerts(conn)
+
+    by_source: Dict[str, List[Mapping]] = defaultdict(list)
+
+    for row in rows:
+        by_source[row["source_ip"]].append(row)
+
+    for row in rows:
 
         history: Optional[str] = row["source_history"]
 
         if history is None:
             history = source_history(conn, row)
 
-        risk, factors = score({**dict(row), "source_history": history}, context)
+        risk, factors = score(
+            {**dict(row), "source_history": history},
+            context,
+            is_repeat_source(row, by_source[row["source_ip"]]),
+        )
 
         text = json.dumps(factors)
 

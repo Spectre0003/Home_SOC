@@ -182,6 +182,17 @@ def activity_by_rule(
     }
 
 
+def count_by_technique(conn: sqlite3.Connection) -> Dict[str, int]:
+    """Number of alerts per ATT&CK technique."""
+
+    return dict(
+        tuple(row)
+        for row in conn.execute(
+            "SELECT technique, COUNT(*) FROM alerts GROUP BY technique"
+        )
+    )
+
+
 def count_by_severity(conn: sqlite3.Connection) -> Dict[str, int]:
     """Number of alerts per severity name."""
 

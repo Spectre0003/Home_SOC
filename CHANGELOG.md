@@ -3,6 +3,29 @@
 All notable changes to this project are documented here.
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.6.0] - 2026-12-30
+
+Stage 6 of the v2.0 roadmap: alerts come with context and a risk score, so the most
+important ones can be looked at first.
+
+### Added
+- A risk score from 0 to 100 on every alert, with the reasons that add up to it
+- `enrichment` settings: your machines and how important they are, privileged
+  accounts, and a blocklist file
+- Source history: whether an address is new, has been seen, has regular logins, or
+  was behind an earlier attack
+- `homesoc alerts --by-risk`
+- `homesoc coverage`, and `--layer` to export a map for the ATT&CK Navigator
+- The machine that was attacked is stored with each alert
+- ADR 0007 (risk score)
+
+### Changed
+- The dashboard lists open incidents by highest risk, names your machines, and shows
+  ATT&CK coverage
+
+### Migration
+- Migration 0006 adds the new fields. Existing alerts are scored on the first run
+
 ## [1.5.0] - 2026-12-30
 
 Stage 5 of the v2.0 roadmap: every check runs on every push. Writing the tests also

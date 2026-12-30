@@ -135,6 +135,15 @@ class CommandTests(CommandTestCase):
 
         self.assertIn("severity: missing", self.homesoc("rules", "check", str(bad), code=1))
 
+    def test_coverage(self):
+
+        self.assertIn("5 ATT&CK technique(s)", self.homesoc("coverage"))
+
+        path = self.home / "layer.json"
+        self.homesoc("coverage", "--layer", str(path))
+
+        self.assertIn('"T1110.001"', path.read_text())
+
     def test_usage_errors(self):
 
         self.homesoc(code=2)

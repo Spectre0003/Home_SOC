@@ -11,7 +11,7 @@ by visibility. Every stage ends with a version bump, a `README.md` update, an
 | 3 | v1.3 | SQLite datastore | Complete |
 | 4 | v1.4 | Detections as data (YAML rule engine) | Complete |
 | 5 | v1.5 | Test suite + CI | Complete |
-| 6 | v1.6 | Enrichment, ATT&CK mapping, risk scoring | |
+| 6 | v1.6 | Enrichment, ATT&CK mapping, risk scoring | Complete |
 | 7 | v1.7 | Incident lifecycle + analyst CLI | |
 | 8 | v1.8 | Continuous ingestion + notifications | |
 | 9 | v1.9 | Interactive web dashboard + metrics | |
@@ -334,6 +334,15 @@ reasoning is present in the incident record as an itemized score breakdown.
 
 **Docs:** README gains Enrichment and ATT&CK Coverage sections with the coverage table;
 architecture.md inserts the enrichment layer and its data sources into the pipeline.
+
+**As built:**
+- The score is a sum with reasons, not a product (ADR 0007).
+- Machines are described in `config.yaml` instead of a separate `assets.yml`.
+- GeoIP is left out: almost every address in the lab is private.
+- Not built: service accounts, expected accounts per machine, and dates on blocklist
+  entries, which can go in the reason.
+- A source behind an earlier serious alert counts as a repeat attacker. Stage 7 should
+  exempt incidents closed as false positives.
 
 ---
 

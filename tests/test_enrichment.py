@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import unittest
 from contextlib import closing
 
@@ -11,8 +12,9 @@ from homesoc.common.config import DEFAULTS, Config, ConfigError, _deep_merge
 from homesoc.db import alerts as alert_store
 from homesoc.db import incidents as incident_store
 from homesoc.db import open_database
-from homesoc.enrich import context, scoring
+from homesoc.enrich import attack, context, scoring
 from homesoc.report import dashboard, incidents
+from homesoc.rules import loader
 
 
 def read(**settings):
@@ -218,6 +220,33 @@ class PipelineTests(PipelineTestCase):
 
         self.assertEqual((row["user_name"], row["source_history"]), ("admin", "seen"))
 
+    def test_breaking_in_does_not_earn_trust(self):
+        """
+        Found on the real lab: Kali had guessed a password in August, and
+        its later logins made it a usual source with 15 points off.
+        """
+
+        break_in = [*(login(1, n) for n in range(5)), login(1, 9, "Accepted")]
+        logins = [login(day, 1, "Accepted") for day in (2, 3, 4, 5)]
+
+        self.write("auth_2026-11-12_00-00-00.log", [*break_in, *logins, *ATTACK])
+        self.detect()
+
+        with closing(open_database(self.config)) as conn:
+            first, second = [
+                row
+                for row in alert_store.all_alerts(conn)
+                if row["rule_id"] == "linux-brute-force-source"
+            ]
+
+        self.assertEqual(second["source_history"], "usual")
+        self.assertIn("source of an earlier attack", second["risk_factors"])
+        self.assertNotIn("regular logins", second["risk_factors"])
+        self.assertEqual(second["risk"] - first["risk"], scoring.REPEAT_SOURCE)
+
+        # Alerts from one attack don't count against each other.
+        self.assertNotIn("earlier attack", first["risk_factors"])
+
     def test_history_is_kept_when_its_events_are_gone(self):
 
         self.assertEqual(self.history_after(login(5, 1, ip="192.0.2.99")), "new")
@@ -283,6 +312,42 @@ class PipelineTests(PipelineTestCase):
         self.assertIn("&lt;b&gt;kali", page)
         self.assertNotIn("<b>kali", page)
         self.assertIn("high severity 65", page)
+
+
+class CoverageTests(unittest.TestCase):
+
+    def setUp(self):
+
+        self.rules = loader.load_files(loader.rule_files(loader.BUILTIN_DIR))
+
+    def test_built_in_techniques_have_names(self):
+
+        for item in attack.coverage(self.rules):
+            self.assertIsNotNone(item.name, item.technique)
+
+    def test_disabled_rules_do_not_count(self):
+
+        rules = [
+            dataclasses.replace(rule, enabled=rule.technique != "T1133")
+            for rule in self.rules
+        ]
+
+        self.assertNotIn("T1133", [c.technique for c in attack.coverage(rules)])
+
+    def test_layer(self):
+
+        layer = attack.navigator_layer(attack.coverage(self.rules))
+
+        found = {entry["techniqueID"]: entry for entry in layer["techniques"]}
+
+        self.assertEqual(found["T1110.003"]["score"], 2)
+        self.assertTrue(found["T1110"]["showSubtechniques"])
+
+        # Shown only so that T1548.003 can be seen; it is not covered.
+        self.assertNotIn("score", found["T1548"])
+        self.assertEqual(layer["versions"]["layer"], "4.5")
+
+        self.assertEqual(attack.navigator_layer([])["techniques"], [])
 
 
 if __name__ == "__main__":

@@ -13,14 +13,16 @@ from __future__ import annotations
 import html
 import sqlite3
 from contextlib import closing
-from typing import List, NamedTuple, Tuple
+from typing import Dict, List, NamedTuple, Tuple
 
 from homesoc.common.log import get_logger
 from homesoc.db import alerts as alert_store
 from homesoc.db import incidents as incident_store
 from homesoc.db import open_database, timefmt
+from homesoc.enrich.attack import Coverage, coverage
 from homesoc.enrich.context import Context
 from homesoc.enrich.scoring import explain, factors_of
+from homesoc.rules import loader
 
 logger = get_logger(__name__)
 
@@ -120,6 +122,21 @@ def build_action_rows(actions: List[sqlite3.Row]) -> str:
     )
 
     return rows or "<tr><td colspan='6'>No response actions recorded.</td></tr>"
+
+
+def build_coverage_rows(covered: List[Coverage], counts: Dict[str, int]) -> str:
+
+    rows = "".join(
+        "<tr>"
+        f"<td>{cell(item.technique)}</td>"
+        f"<td>{cell(item.name)}</td>"
+        f"<td>{len(item.rules)}</td>"
+        f"<td>{counts.get(item.technique, 0)}</td>"
+        "</tr>\n"
+        for item in covered
+    )
+
+    return rows or "<tr><td colspan='4'>No rules enabled.</td></tr>"
 
 
 TEMPLATE = """<!DOCTYPE html>
@@ -233,6 +250,12 @@ TEMPLATE = """<!DOCTYPE html>
     {incident_rows}
 </table>
 
+<h2>ATT&amp;CK Coverage</h2>
+<table>
+    <tr><th>Technique</th><th>Name</th><th>Rules</th><th>Alerts</th></tr>
+    {coverage_rows}
+</table>
+
 <h2>Recent Response Actions</h2>
 <table>
     <tr><th>Action ID</th><th>Incident ID</th><th>Action</th><th>Target</th><th>Status</th><th>Timestamp</th></tr>
@@ -251,8 +274,11 @@ def generate(config) -> DashboardResult:
 
     limit = config.get("reporting.recent_limit")
 
+    covered = coverage(loader.load(config))
+
     with closing(open_database(config)) as conn:
 
+        techniques = alert_store.count_by_technique(conn)
         severities = alert_store.count_by_severity(conn)
         sources = alert_store.top_sources(conn, 10)
         statuses = incident_store.count_by_status(conn)
@@ -276,6 +302,7 @@ def generate(config) -> DashboardResult:
         ip_rows=build_ip_rows(sources, config.context),
         incident_rows=build_incident_rows(incidents, config.context),
         action_rows=build_action_rows(actions),
+        coverage_rows=build_coverage_rows(covered, techniques),
     )
 
     destination = config.dashboard_file

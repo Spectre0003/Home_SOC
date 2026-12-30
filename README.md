@@ -6,7 +6,7 @@ A small, custom Security Operations Center (SOC) lab built to learn and demonstr
 
 ## Current Progress
 
-v1.0 completed the core SOC detection and reporting pipeline. v1.1 restructured that pipeline into an installable, configurable Python package. v1.2 replaced regex-scraped log lines with a normalized event schema and real parsers, and replaced the manual Windows collection script with an automated WinRM pull — verified against real Linux and Windows data, including a live diagnosis and fix of a genuine data-corruption bug. v1.3 moved everything the pipeline remembers into a SQLite database, so each finding is recorded once however often the pipeline runs. v1.4 moved the detections out of Python into rule files, so adding a detection means adding a file. v1.5 runs every check automatically on each push, and closed a hole that let an attacker forge log entries through the username they tried.
+v1.0 completed the core SOC detection and reporting pipeline. v1.1 restructured that pipeline into an installable, configurable Python package. v1.2 replaced regex-scraped log lines with a normalized event schema and real parsers, and replaced the manual Windows collection script with an automated WinRM pull — verified against real Linux and Windows data, including a live diagnosis and fix of a genuine data-corruption bug. v1.3 moved everything the pipeline remembers into a SQLite database, so each finding is recorded once however often the pipeline runs. v1.4 moved the detections out of Python into rule files, so adding a detection means adding a file. v1.5 runs every check automatically on each push, and closed a hole that let an attacker forge log entries through the username they tried. v1.6 gives every alert a risk score, based on what is known about the machine, account and source, and shows how the score came about.
 
 - Linux log collection
 - Linux authentication and sudo analysis
@@ -24,9 +24,10 @@ v1.0 completed the core SOC detection and reporting pipeline. v1.1 restructured 
 - Normalized event schema, real parsers, and automated Windows collection (v1.2)
 - SQLite datastore with migrations, backups and retention (v1.3)
 - Detections as YAML rules, mapped to MITRE ATT&CK (v1.4)
-- **Test suite with log samples, run by CI on every push (v1.5)**
+- Test suite with log samples, run by CI on every push (v1.5)
+- **Risk scores with reasons, and an ATT&CK coverage map (v1.6)**
 
-**Current stage:** v1.5 complete. See `ROADMAP.md` for the ten-stage plan through v2.0.
+**Current stage:** v1.6 complete. See `ROADMAP.md` for the ten-stage plan through v2.0.
 
 ## Installation
 
@@ -90,6 +91,7 @@ Key settings:
 | `collection.windows.username` | Dedicated low-privilege account — see Windows Collection Setup below |
 | `collection.windows.max_events` | Bootstrap window and per-call incremental safety cap |
 | `rules.directory` | A folder of your own rules, used as well as the built-in ones |
+| `enrichment.*` | Your machines, privileged accounts and blocklist — see Risk Scores below |
 | `rules.overrides` | Changes to individual rules — see Detection Rules below |
 | `response.severities` | Which severities trigger a simulated action |
 | `retention.events_days` | Age at which `homesoc db prune` deletes events (default 90) |
@@ -150,6 +152,7 @@ Windows Endpoint                Linux (SOC server)
       |     |  rule engine            |
       |     v                         |
       |   alerts                      |
+      |     |  context, risk score    |
       |     |  one incident per alert |
       |     v                         |
       |   incidents                   |
@@ -214,6 +217,11 @@ homesoc/
 |   |
 |   +-- detect/
 |   |   +-- engine.py            # runs the rules over stored events
+|   |
+|   +-- enrich/                  # context and risk scores (v1.6)
+|   |   +-- context.py           # your machines, accounts, blocklist
+|   |   +-- scoring.py           # the risk score
+|   |   +-- attack.py            # ATT&CK coverage
 |   |
 |   +-- report/
 |   |   +-- summary.py
@@ -370,6 +378,72 @@ match:
 
 A mistake in any rule stops detection, and the message says which file and key to fix. Skipping the broken rule would leave a gap that looks like a quiet network.
 
+## Risk Scores
+
+A severity is the same for every alert from a rule. The risk score, from 0 to 100, also counts what is known about this one:
+
+| Fact | Points |
+|---|---|
+| Severity: info / low / medium / high / critical | 10 / 25 / 45 / 65 / 85 |
+| Important machine | +10 |
+| Unimportant machine | −10 |
+| Privileged account | +10 |
+| Source on the internet | +10 |
+| Source on your blocklist | +20 |
+| Source behind a HIGH or CRITICAL alert at least an hour earlier | +10 |
+| Source never seen before | +5 |
+| Source with successful logins on 3 or more earlier days | −15 |
+
+The last two are only used if the source has no earlier attack: guessing a password and then using it every day should not earn trust. The points are a judgement, not a measurement, and the score only decides what is listed first. No alert is hidden because of it (ADR 0007).
+
+Describe your network in `config.yaml`:
+
+```yaml
+enrichment:
+  assets:
+    soc-server:                     # the host name in the machine's logs
+      addresses: [192.168.8.10]
+      role: SOC server
+      criticality: high             # low, normal or high
+    kali:
+      addresses: [192.168.8.20]
+      role: attack machine
+  privileged_accounts: [root, administrator]
+  blocklist: ~/blocklist.txt        # one address or network per line
+```
+
+Then list alerts by risk:
+
+```text
+$ homesoc alerts --by-risk
+  #4    CRITICAL risk 100 correlated-failures-then-success
+        2026-08-30 12:20:05  ->  2026-08-30 12:22:15
+        Authentication attack pattern detected: 4 failed login attempts followed by ...
+        192.168.8.20 is kali, attack machine
+        Risk: critical severity 85, important machine (soc-server) +10, source of an earlier attack +10 (limited to 100)
+```
+
+Scores are recalculated on every run, so a machine described later changes the alerts already stored. Nothing is looked up online.
+
+## ATT&CK Coverage
+
+```bash
+homesoc coverage                    # techniques, their rules and alerts
+homesoc coverage --layer layer.json # a map for MITRE's ATT&CK Navigator
+```
+
+| Technique | Name | Rules |
+|---|---|---|
+| T1110 | Brute Force | 3 |
+| T1110.001 | Brute Force: Password Guessing | 4 |
+| T1110.003 | Brute Force: Password Spraying | 2 |
+| T1133 | External Remote Services | 1 |
+| T1548.003 | Abuse Elevation Control Mechanism: Sudo and Sudo Caching | 1 |
+
+To see the map, open the [ATT&CK Navigator](https://mitre-attack.github.io/attack-navigator/), choose **Open Existing Layer**, then **Upload from local**. The darker a technique, the more rules look for it.
+
+This is a small part of ATT&CK, and it says which techniques are looked for, not how well. All of it comes from login records, which cannot show what an attacker does after getting in.
+
 ## Components
 
 ### `homesoc/cli.py`
@@ -422,6 +496,9 @@ Runs the rules over the stored events. It knows how to count and how to look for
 - **Threshold rules** group events into bursts: activity with no pause longer than the rule's `gap`. If the activity continues, its alert is updated; a later burst is a new alert (ADR 0005).
 - **Sequence rules** compare each final event only with the events inside its own time window. Several successes after the same failures are one alert. An account or address missing from one event does not rule out a match, because Windows often omits the address of a failed logon.
 
+### `homesoc/enrich/`
+Adds what an alert means on this network. `context.py` reads the `enrichment` settings, `scoring.py` turns an alert and its context into a score with reasons, and `attack.py` works out ATT&CK coverage. It runs at the end of `homesoc analyze`.
+
 ### `homesoc/report/summary.py`
 Total alert count, severity breakdown, top source IPs (flagging any outside RFC1918 space), recent alerts, and a high-level assessment.
 
@@ -432,7 +509,7 @@ Opens one incident for each alert that has none. The severity, account, source a
 Generates **log-only, simulated** response actions for incidents meeting the configured severity gate with a known source IP. No firewall rules, `hosts.deny` entries, or other system-level changes are made. The gate and action type are configuration, and the database accepts no status other than `simulated`.
 
 ### `homesoc/report/dashboard.py`
-Writes a single self-contained `dashboard.html` with no external CSS or JS, so it works fully offline. Shows summary counts, top source IPs, and the most recent incidents and response actions.
+Writes a single self-contained `dashboard.html` with no external CSS or JS, so it works fully offline. Shows summary counts, top source addresses, open incidents by highest risk with the reasons for each score, ATT&CK coverage, and recent response actions.
 
 ### `scripts/run_soc.sh`
 Thin wrapper around `homesoc run`, kept so existing habits and documented commands keep working. Arguments are passed through.
@@ -451,6 +528,7 @@ homesoc ingest                  # optional; analyze does this too
 homesoc analyze                 # run every detection rule
 homesoc analyze --platform windows
 homesoc alerts --limit 20       # stored alerts, latest activity first
+homesoc alerts --by-risk        # highest risk first
 homesoc summary
 homesoc incidents
 homesoc respond
@@ -491,7 +569,8 @@ homesoc -c /tmp/test.yaml run   # run against an isolated config
 | SQLite datastore (v1.3) | Complete |
 | YAML rule engine (v1.4) | Complete |
 | Full test suite and CI (v1.5) | Complete |
-| Enrichment and risk scoring (v1.6) | Planned |
+| Enrichment and risk scoring (v1.6) | Complete |
+| Incident lifecycle (v1.7) | Planned |
 
 ## Testing & Validation
 
@@ -547,6 +626,12 @@ The five new rules have tests for firing, for staying quiet just below their thr
 
 **Fix:** a line is now taken apart by its structure, and each message must match from start to end. `tests/fixtures/linux_hostile.log` holds eight such usernames, and none of them is believed. On 12,463 ordinary events, the old and new parser gave identical results.
 
+### v1.6 verification
+
+**Problem found on the real lab:** the first version of the risk score took 15 points off a password spray, because its source had regular successful logins. That source was the Kali machine, which was also behind two CRITICAL alerts for failed logins followed by a success. Successful logins had earned an attacker trust.
+
+**Fix:** a source behind an earlier serious alert is no longer trusted for its logins, and adds points instead. With the change, that spray scores 85 instead of 60. The case is now a test.
+
 ## Testing
 
 ```bash
@@ -573,6 +658,7 @@ This is a learning/portfolio SOC, not a production system. Known gaps, by design
 
 - **Different alerts for one attack aren't grouped.** A brute force that succeeds triggers at least two rules, and a password spray can trigger three, each opening its own incident. (D14 — Stage 7)
 - **Incident status never transitions.** Every incident defaults to `open`; nothing closes, triages, or re-scores one. (Stage 7)
+- **A false alarm counts against its source for good.** After a HIGH or CRITICAL alert, later ones from the same address score 10 points more, even if the first was a mistyped password. (Stage 7)
 - **Response only covers CRITICAL incidents with a known source IP.** Configurable now, but HIGH and MEDIUM incidents get no action by default. (Stage 7)
 - **Response actions are simulated, log-only.** Nothing is wired to a firewall or other enforcement point — a deliberate boundary, not an oversight.
 - **A failed Windows collection doesn't fail the run.** It is logged as an error, but `homesoc run` still reports "Pipeline complete" if Linux collection worked. (Stage 8)
