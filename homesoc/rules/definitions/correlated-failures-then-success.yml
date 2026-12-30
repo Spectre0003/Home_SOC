@@ -22,5 +22,6 @@ within: 5m
 group_by: [user.name, source.ip]
 
 message: "Authentication attack pattern detected: {count} failed login attempts followed by a successful login for account {user.name} from {source.ip}."
+response: [block_ip, ticket]
 false_positives:
   - Someone mistyping their own password before getting it right

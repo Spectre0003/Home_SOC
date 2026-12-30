@@ -167,6 +167,36 @@ class CommandTests(CommandTestCase):
         self.homesoc("incident", "reopen", "1", "--note", "not sure")
         self.homesoc("incident", "close", "1", "--note", "no resolution", code=2)
 
+    def test_mute_commands(self):
+
+        def add(*args, code=0):
+            return self.homesoc("mute", "add", *args, code=code)
+
+        self.assertIn("Nothing is muted", self.homesoc("mute", "list"))
+
+        for args, expected in (
+            (["--for", "2h"], "Say what to mute"),
+            (["--source", "1.2.3", "--for", "2h"], "not an address"),
+            (["--rule", "nope", "--for", "2h"], "No rule"),
+            (["--account", "bob", "--for", "2"], "should look like"),
+            (["--account", "bob", "--for", "31d"], "at most 30 days"),
+        ):
+            self.assertIn(expected, add(*args, "--reason", "x", code=2))
+
+        add("--account", "bob", "--for", "2h", code=2)
+        self.assertIn("empty", add("--account", "bob", "--for", "2h", "--reason", " ", code=2))
+
+        self.assertIn("Mute #1", add("--source", "192.0.2.1", "--account", "bob", "--for", "2h", "--reason", "testing"))
+
+        self.assertIn("192.0.2.1, account bob", self.homesoc("mute", "list"))
+        self.homesoc("dashboard")
+        self.assertIn("Muted now", (self.home / "dashboard.html").read_text())
+
+        self.homesoc("mute", "end", "1")
+        self.homesoc("mute", "end", "1", code=1)
+        self.assertIn("Nothing is muted", self.homesoc("mute", "list"))
+        self.assertIn("testing", self.homesoc("mute", "list", "--all"))
+
     def test_usage_errors(self):
 
         self.homesoc(code=2)
@@ -256,8 +286,7 @@ class ConfigTests(CommandTestCase):
 
         for settings, expected in (
             ({"retention": {"events_days": "90"}}, "must be an integer"),
-            ({"response": {"severities": []}}, "non-empty"),
-            ({"response": {"severities": ["SEVERE"]}}, "Unknown severity"),
+            ({"incidents": {"gap_minutes": 0}}, "at least 1"),
             ({"collection": {"windows": {"winrm_port": 70000}}}, "valid port"),
             ({"collection": {"windows": {"auth": "x"}}}, "Unknown"),
             ({"collection": {"windows": {"use_ssl": "yes"}}}, "true or false"),

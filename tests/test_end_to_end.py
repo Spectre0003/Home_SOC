@@ -26,8 +26,10 @@ EXPECTED = FIXTURES / "expected.json"
 QUERY = """
 SELECT a.rule_id, a.severity, a.entity_key, a.event_count,
        a.window_start, a.last_event_at, a.message, i.id AS incident, i.status,
-       (SELECT r.target FROM response_actions r WHERE r.incident_id = i.id)
-       AS action_target
+       (SELECT group_concat(what, ', ') FROM (
+           SELECT r.action_type || ' ' || r.target AS what
+           FROM response_actions r WHERE r.incident_id = i.id ORDER BY r.id
+       )) AS response
 FROM incidents i
 JOIN incident_alerts ia ON ia.incident_id = i.id
 JOIN alerts a ON a.id = ia.alert_id

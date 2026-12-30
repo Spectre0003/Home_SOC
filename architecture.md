@@ -4,9 +4,9 @@
 
 The Home SOC has completed its full pipeline — collection, analysis, detection, correlation, alerting, incident reporting, automated response, dashboard, and end-to-end attack scenario testing against both Linux and Windows targets.
 
-v1.1 restructured that pipeline into an installable Python package with external configuration, shared libraries, structured logging, and a single CLI. v1.2 replaced regex-scraped log lines with a normalized event schema and real parsers for both platforms, and replaced the manual, push-based Windows collector with an automated WinRM pull. Both were verified against real Linux and Windows data — the Windows side required a live diagnosis and fix of a genuine output-corruption bug, documented in ADR 0003. v1.3 replaced the flat files that held alerts, incidents, actions and state with a SQLite database. v1.4 replaced the hardcoded detectors with a rule engine and a set of YAML rules. v1.5 added continuous integration and a structural log parser. v1.6 added context and risk scores to alerts.
+v1.1 restructured that pipeline into an installable Python package with external configuration, shared libraries, structured logging, and a single CLI. v1.2 replaced regex-scraped log lines with a normalized event schema and real parsers for both platforms, and replaced the manual, push-based Windows collector with an automated WinRM pull. Both were verified against real Linux and Windows data — the Windows side required a live diagnosis and fix of a genuine output-corruption bug, documented in ADR 0003. v1.3 replaced the flat files that held alerts, incidents, actions and state with a SQLite database. v1.4 replaced the hardcoded detectors with a rule engine and a set of YAML rules. v1.5 added continuous integration and a structural log parser. v1.6 added context and risk scores to alerts. v1.7 made incidents into cases, one for each attack.
 
-**Current phase:** v1.6 complete. Stage 7 (incident lifecycle) is next. See `ROADMAP.md`.
+**Current phase:** v1.7 complete. Stage 8 (continuous ingestion and notifications) is next. See `ROADMAP.md`.
 
 ## 2. Architecture
 
@@ -38,10 +38,10 @@ Windows Endpoint                Linux (SOC server)
       |     v                         |
       |   alerts                      |
       |     |  context, risk score    |
-      |     |  one incident per alert |
+      |     |  grouped by attack      |
       |     v                         |
       |   incidents                   |
-      |     |  severity gate          |
+      |     |  each rule's response   |
       |     v                         |
       |   response actions            |
       |   (simulated)                 |
@@ -96,7 +96,10 @@ SQL appears only in `homesoc.db`, `ingest.py` and `retention.py`.
 | `events` | An authentication event | `event_id`, a hash of the raw log entry |
 | `observations` | A sudo command or a Windows 4672 record, counted but not an event | The same kind of hash |
 | `alerts` | A finding | Rule, entity and start of the activity |
-| `incidents` | The case opened for an alert | `alert_id` |
+| `incidents` | An attack, as a case to work on | Its number |
+| `incident_alerts` | An alert's place in an incident | `alert_id` |
+| `incident_history` | Something that happened to an incident; cannot be changed | Its number |
+| `mutes` | Known activity, muted for a while | Its number |
 | `response_actions` | A simulated response | Incident and action type |
 | `collected_files` | A log file already ingested | File name |
 | `collector_state` | A collector's position, or the retention horizon | Collector and source |
@@ -116,6 +119,7 @@ homesoc/
 +-- homesoc/                     # the installable package
 |   +-- cli.py                   # single entry point, subcommand dispatch
 |   +-- ingest.py                # collected files -> database (v1.3)
+|   +-- cases.py                 # working on an incident (v1.7)
 |   +-- retention.py             # deletes old events and log files (v1.3)
 |   |
 |   +-- common/                  # shared across every stage
@@ -130,7 +134,8 @@ homesoc/
 |   |   +-- migrations/*.sql     # the schema, as numbered files
 |   |   +-- events.py            # events and observations
 |   |   +-- alerts.py            # alerts
-|   |   +-- incidents.py         # incidents and response actions
+|   |   +-- incidents.py         # incidents, their history, response actions
+|   |   +-- mutes.py             # muted activity
 |   |   +-- state.py             # collector watermarks, retention horizon
 |   |   +-- stats.py             # `homesoc db stats`
 |   |   +-- timefmt.py           # the one timestamp format
@@ -277,19 +282,31 @@ Validation covers threshold ranges, severity names, WinRM port range and auth me
 
 - `enrich/scoring.py` runs after the rules, over every stored alert. The score is a sum of points for known facts, and the list of facts is stored with it (ADR 0007).
 - Whether a source was new or usual is stored when the alert is raised, because retention deletes the events that show it. The rest is recalculated each run.
-- The score sets the order in `homesoc alerts --by-risk` and on the dashboard. It hides nothing, and response actions still depend on severity.
+- The score sets the order in `homesoc alerts --by-risk` and on the dashboard. It hides nothing.
 - `enrich/attack.py` lists the techniques the enabled rules cover, and exports them for the ATT&CK Navigator.
 - Nothing is looked up online.
 
-### Incident Reporting
-- `report/incidents.py` opens one incident per alert, enforced by a UNIQUE constraint (D4).
-- An incident holds its status; everything else is read from its alert.
+### Incidents
+```text
+                          +---------------- reopened ---------------+
+                          |        by a person, or because          |
+                          v          the attack went on             |
+ new alerts  --->        open  --->  investigating  --->  closed ---+
+ grouped by source,       |                                 ^
+ unless muted             +---------------------------------+
+                                        confirmed, test or false positive
+```
+
+- `report/incidents.py` groups alerts from the same source that are no more than an hour apart. An alert without a source uses the address most of its events came from, or else its host. An alert belongs to one incident, enforced by its key (D4, D14).
+- An incident holds its status and history. Everything else is read from its alerts, led by the one with the highest risk.
+- `cases.py` makes the changes and refuses impossible ones. Each is recorded in `incident_history`, which triggers protect from being changed or deleted.
+- A closed incident remembers the latest activity it covered, and reopens if there is more (ADR 0008).
+- `db/mutes.py` decides whether an alert is muted, from the times in the logs. This is worked out when needed, not stored, so an alert that outgrows its mute is shown.
 
 ### Automated Response
-- `respond/actions.py` evaluates incidents against a configurable severity gate and the presence of a source IP.
-- Qualifying incidents produce a **simulated** action, one per incident, in `response_actions` — no firewall, `hosts.deny`, or other system change.
-- An incident that meets the severity gate but has no source IP is reported by ID rather than silently counted as non-qualifying.
-- A CHECK constraint refuses any status but `simulated`.
+- `respond/actions.py` records the actions each rule names in `response`, once per incident.
+- `block_ip` is recorded only for an address the rule itself found, never a likely one. An incident with no such address is reported.
+- Everything is **simulated**: no firewall, `hosts.deny`, or other system change. A CHECK constraint refuses any other status.
 
 ### Dashboard
 - `report/dashboard.py` writes a self-contained `dashboard.html` with no external dependencies.
@@ -322,11 +339,11 @@ Validation covers threshold ranges, severity names, WinRM port range and auth me
 
 ### Incident Reporting
 - Structured, analyst-readable case records generated from alerts
-- One incident per alert
+- One incident for each attack, with a status, a verdict and a history
 
 ### Automated Response
-- Simulated, log-only actions for incidents at or above the configured severity with a known source IP
-- One action per incident
+- Simulated actions, as each rule calls for
+- Each action once per incident
 
 ### Dashboard
 - Static HTML summary of alerts, incidents, and response actions
@@ -355,8 +372,9 @@ Validation covers threshold ranges, severity names, WinRM port range and auth me
 | Stage 3 — SQLite datastore (v1.3) | Complete |
 | Stage 4 — YAML rule engine (v1.4) | Complete |
 | Stage 5 — test suite and CI (v1.5) | Complete |
-| **Stage 6 — enrichment and risk scoring (v1.6)** | **Complete** |
-| Stage 7 — incident lifecycle | Planned |
+| Stage 6 — enrichment and risk scoring (v1.6) | Complete |
+| **Stage 7 — incident lifecycle (v1.7)** | **Complete** |
+| Stage 8 — continuous ingestion and notifications | Planned |
 
 ## 8. Attack Scenario Testing Summary
 
@@ -368,9 +386,7 @@ The pipeline was validated end to end with deliberate attacks from Kali against 
 
 ## 9. Known Structural Issues
 
-| ID | Issue | Resolved in |
-|---|---|---|
-| D14 | Alerts from different rules about one attack become separate incidents. The form first observed, several logins after the same failures, was resolved in v1.3 | Stage 7 |
+None open.
 
 Resolved in v1.1: D5 (syslog timestamp formats), D6 (hardcoded timezone), D7 (alert counting mismatch between summary and dashboard), D8 (duplicated severity logic), D9 (hardcoded absolute paths).
 
@@ -379,6 +395,8 @@ Resolved in v1.2: D1 (duplicate counting from overlapping collections, via line-
 Resolved in v1.3: D3 (repeated alerts, via one stored alert per finding), D4 (repeated incidents, via one incident per alert), D11 (quadratic correlation, via a windowed search).
 
 Resolved in v1.5: D15 (forged log entries through the account name, via structural parsing), D16 (repeated messages counted once, via one event per repeat).
+
+Resolved in v1.7: D14 (one attack as several incidents, via grouping by source).
 
 ## 10. Test Samples
 

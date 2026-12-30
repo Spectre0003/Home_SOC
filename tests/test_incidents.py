@@ -140,8 +140,11 @@ class GroupingTests(ReportTestCase):
 
     def test_response_targets_only_an_address_a_rule_named(self):
 
+        self.config._data["rules"]["overrides"] = {
+            "linux-failed-logins": {"response": ["block_ip"]},
+            "linux-brute-force-source": {"enabled": False},
+        }
         self.grouped(*at(10, 5))
-        self.config._data["response"]["severities"] = ["MEDIUM"]
 
         self.assertEqual(actions.respond(self.config), ([], 0, 1))
 
@@ -373,17 +376,33 @@ class ShowTests(ReportTestCase):
 
 class ResponseTests(ReportTestCase):
 
-    def test_only_qualifying_incidents_and_only_once(self):
+    def test_each_action_only_once(self):
 
         self.attack()
         incidents.generate(self.config)
 
         first = actions.respond(self.config)
 
-        self.assertEqual((len(first.actions), first.not_qualifying), (1, 0))
+        self.assertEqual((len(first.actions), first.no_response), (2, 0))
         self.assertEqual(actions.respond(self.config).actions, [])
 
-    def test_no_action_without_a_source_address(self):
+    def test_rule_decides_the_response(self):
+
+        self.write("auth_2026-11-04_12-00-00.log", at(10, 5))
+        self.config._data["rules"]["overrides"] = {
+            "linux-brute-force-source": {"response": []}
+        }
+        self.detect()
+        incidents.generate(self.config)
+
+        self.assertEqual(actions.respond(self.config), ([], 1, 0))
+
+        # Changed later: what an open incident calls for is looked up anew.
+
+        self.config._data["rules"]["overrides"] = {}
+        self.assertEqual(len(actions.respond(self.config).actions), 1)
+
+    def test_nothing_is_blocked_without_a_source_address(self):
 
         self.write(
             "auth_2026-11-04_12-00-00.log",
@@ -394,7 +413,7 @@ class ResponseTests(ReportTestCase):
 
         result = actions.respond(self.config)
 
-        self.assertEqual((result.actions, result.no_target), ([], 1))
+        self.assertEqual((len(result.actions), result.no_target), (1, 1))  # a ticket
 
     def test_database_refuses_an_enforced_action(self):
 
@@ -422,7 +441,7 @@ class ReportTests(ReportTestCase):
         page = dashboard.generate(self.config)
 
         self.assertEqual(totals.total, page.total_alerts)
-        self.assertEqual(page[:4], (3, 1, 1, 1))
+        self.assertEqual(page[:4], (3, 1, 1, 2))
         self.assertEqual(totals.by_ip, [("198.51.100.7", 2)])
 
     def test_dashboard_escapes_log_content(self):

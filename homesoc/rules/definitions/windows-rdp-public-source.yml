@@ -19,5 +19,6 @@ threshold: 1
 gap: 60m
 
 message: "Remote desktop logon to account {user.name} from public address {source.ip}."
+response: [block_ip, ticket]
 false_positives:
   - Deliberate remote access that does not go through a VPN

@@ -12,7 +12,7 @@ by visibility. Every stage ends with a version bump, a `README.md` update, an
 | 4 | v1.4 | Detections as data (YAML rule engine) | Complete |
 | 5 | v1.5 | Test suite + CI | Complete |
 | 6 | v1.6 | Enrichment, ATT&CK mapping, risk scoring | Complete |
-| 7 | v1.7 | Incident lifecycle + analyst CLI | |
+| 7 | v1.7 | Incident lifecycle + analyst CLI | Complete |
 | 8 | v1.8 | Continuous ingestion + notifications | |
 | 9 | v1.9 | Interactive web dashboard + metrics | |
 | 10 | v2.0 | Detection validation harness + packaged release | |
@@ -39,7 +39,7 @@ structurally eliminates it, so none of them get lost in the refactor.
 | D11 | Correlation is O(failures × successes) with no windowed index; fine at lab scale, breaks past ~10⁵ events | **Fixed — Stage 3**, via a binary search for each window |
 | D12 | Windows parsing regexes the *rendered English message text*. It breaks on any non-English system locale, and it depends on `Message :` block boundaries that the event's own content can imitate | **Fixed — Stage 2**, by reading named XML fields; the anchoring bug's entire class no longer exists, not just better-anchored |
 | D13 | The Windows endpoint holds an SSH key with shell-capable access to the SOC server, so compromising the monitored host gets you the monitoring host | **Fixed — Stage 2** — collection is SOC-initiated over WinRM; the endpoint holds no credential for the SOC |
-| D14 | *(found live during Stage 2 verification, not anticipated)* The correlator evaluates every qualifying successful login independently; several successes from one real session (e.g. quick SSH reconnects) each raise their own near-identical alert instead of being recognised as one entity | **Partly fixed — Stage 3**: logins after the same failures are one alert. Grouping alerts from different rules is Stage 7 |
+| D14 | *(found live during Stage 2 verification, not anticipated)* The correlator evaluates every qualifying successful login independently; several successes from one real session (e.g. quick SSH reconnects) each raise their own near-identical alert instead of being recognised as one entity | **Fixed — Stage 7**, by grouping alerts into one incident per attack. Stage 3 had already made logins after the same failures one alert |
 | D15 | *(found while writing the Stage 5 tests)* The Linux parser matched phrases anywhere in a line, including in the username an attacker chose, so log entries could be forged | **Fixed — Stage 5**, by parsing lines structurally |
 | D16 | *(found while testing the spray rule)* rsyslog's `message repeated N times` counted as one event | **Fixed — Stage 5**, with one event per repeat |
 
@@ -375,6 +375,13 @@ entirely through the CLI, and the audit trail reconstructs every step.
 
 **Docs:** README gains an Analyst Workflow section with the state diagram and CLI
 reference; architecture.md documents the state machine and grouping logic.
+
+**As built:**
+- Three statuses and three verdicts, instead of seven statuses (ADR 0008).
+- Alerts are grouped by source, not by source and account: a spray has many accounts.
+- Suppression is called muting. It lasts at most 30 days and cannot cover the past.
+- `notify` is not a rule response. Notifications come in Stage 8, and will be real.
+- There is no `assign`. This is a lab with one analyst.
 
 ---
 

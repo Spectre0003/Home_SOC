@@ -24,6 +24,7 @@ from homesoc.common.patterns import SCOPE_PRIVATE, SCOPE_PUBLIC
 from homesoc.common.severity import Severity
 from homesoc.parse import event as vocabulary
 from homesoc.rules.model import (
+    ACTIONS,
     FIELDS,
     TYPE_SEQUENCE,
     TYPE_THRESHOLD,
@@ -70,7 +71,7 @@ _COMMON_KEYS = {
     "message",
 }
 
-_OPTIONAL_KEYS = {"enabled", "false_positives", "references"}
+_OPTIONAL_KEYS = {"enabled", "response", "false_positives", "references"}
 
 _TYPE_KEYS = {
     TYPE_THRESHOLD: ({"match", "threshold", "gap"}, {"distinct", "lasting"}),
@@ -86,6 +87,21 @@ _DURATION = re.compile(r"(\d+)([smhd])")
 _UNITS = {"s": "seconds", "m": "minutes", "h": "hours", "d": "days"}
 
 _PLACEHOLDER = re.compile(r"\{([^{}]*)\}")
+
+
+def parse_duration(text: str) -> Optional[timedelta]:
+    """``30s``, ``5m``, ``24h`` or ``7d`` as a time span, or None."""
+
+    found = _DURATION.fullmatch(text)
+
+    if found is None or int(found[1]) == 0:
+        return None
+
+    try:
+        return timedelta(**{_UNITS[found[2]]: int(found[1])})
+
+    except OverflowError:
+        return None
 
 
 class RuleError(Exception):
@@ -238,20 +254,14 @@ class _Checker:
         if key not in data:
             return None
 
-        found = _DURATION.fullmatch(str(data[key]))
+        value = parse_duration(str(data[key]))
 
-        if found is None or int(found[1]) == 0:
+        if value is None:
             self.problem(
                 key, f"{data[key]!r} should look like 30s, 5m, 24h or 7d"
             )
-            return None
 
-        try:
-            return timedelta(**{_UNITS[found[2]]: int(found[1])})
-
-        except OverflowError:
-            self.problem(key, f"{data[key]!r} is too long")
-            return None
+        return value
 
     def texts(self, data: dict, key: str) -> Tuple[str, ...]:
 
@@ -264,6 +274,20 @@ class _Checker:
             return ()
 
         return tuple(value)
+
+    def response(self, data: dict) -> Tuple[str, ...]:
+
+        actions = self.texts(data, "response")
+
+        for action in actions:
+            if action not in ACTIONS:
+                self.problem(
+                    "response",
+                    f"{action!r} is not an action; {_suggest(action, ACTIONS)}",
+                )
+
+        # In order, without repeats.
+        return tuple(dict.fromkeys(actions))
 
     def field(self, key: str, name: Any) -> bool:
 
@@ -382,8 +406,10 @@ class _Checker:
 # The rest of a rule is what it detects; to change that, write a new one.
 
 _OVERRIDES = {
-    TYPE_THRESHOLD: {"enabled", "severity", "threshold", "gap", "lasting"},
-    TYPE_SEQUENCE: {"enabled", "severity", "threshold", "within"},
+    TYPE_THRESHOLD: {
+        "enabled", "severity", "threshold", "gap", "lasting", "response"
+    },
+    TYPE_SEQUENCE: {"enabled", "severity", "threshold", "within", "response"},
 }
 
 
@@ -540,6 +566,7 @@ def parse_rule(text: str, name: str, override: Any = None) -> Rule:
         group_by=group_by,
         message=check.message(data, group_by),
         enabled=enabled,
+        response=check.response(data),
         false_positives=check.texts(data, "false_positives"),
         references=check.texts(data, "references"),
         **fields,

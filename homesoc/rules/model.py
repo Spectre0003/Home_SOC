@@ -32,6 +32,13 @@ from homesoc.parse.event import Event
 TYPE_THRESHOLD = "threshold"
 TYPE_SEQUENCE = "sequence"
 
+# What a rule can call for. All of them are only simulated.
+
+ACTION_BLOCK_IP = "block_ip"
+ACTION_TICKET = "ticket"
+
+ACTIONS = (ACTION_BLOCK_IP, ACTION_TICKET)
+
 # Rule field name -> how to read it from an Event. A rule may refer to
 # these and nothing else.
 
@@ -100,5 +107,6 @@ class Rule:
     then: Optional[Match] = None
     within: Optional[timedelta] = None
     enabled: bool = True
+    response: Tuple[str, ...] = ()
     false_positives: Tuple[str, ...] = ()
     references: Tuple[str, ...] = ()

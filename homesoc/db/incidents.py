@@ -18,6 +18,7 @@ import sqlite3
 from datetime import timedelta
 from typing import List, Mapping, NamedTuple, Optional, Sequence, Set
 
+from homesoc.db import mutes as mute_store
 from homesoc.db import timefmt
 
 SEVERITY_ORDER = (
@@ -105,7 +106,7 @@ def group_key(alert: Mapping) -> str:
 
 def group_new_alerts(conn: sqlite3.Connection, gap: timedelta) -> Grouped:
     """
-    Put every alert that has no incident into one.
+    Put every alert that has no incident into one, except muted ones.
 
     It joins the latest incident with the same source that is no further
     than *gap* away in time. Otherwise it opens a new one. A closed
@@ -127,7 +128,12 @@ def group_new_alerts(conn: sqlite3.Connection, gap: timedelta) -> Grouped:
         "ORDER BY window_start, id"
     ).fetchall()
 
+    mutes = mute_store.all_mutes(conn)
+
     for alert in alerts:
+
+        if mute_store.is_muted(mutes, alert):
+            continue
 
         key = group_key(alert)
 
@@ -280,6 +286,14 @@ def listed(
     ).fetchall()
 
 
+def active(conn: sqlite3.Connection) -> List[sqlite3.Row]:
+    """Every incident that is not closed, by number."""
+
+    return conn.execute(
+        _INCIDENTS + "WHERE i.status != 'closed' ORDER BY i.id"
+    ).fetchall()
+
+
 def alerts_of(conn: sqlite3.Connection, incident_id: int) -> List[sqlite3.Row]:
     """The alerts of one incident, in the order they began."""
 
@@ -305,19 +319,6 @@ def count_by_status(conn: sqlite3.Connection) -> dict:
 # =============================================
 # RESPONSE ACTIONS
 # =============================================
-
-
-def awaiting_action(
-    conn: sqlite3.Connection, action_type: str
-) -> List[sqlite3.Row]:
-    """Incidents not closed, without a recorded *action_type*."""
-
-    return conn.execute(
-        _INCIDENTS + "WHERE i.status != 'closed' AND NOT EXISTS ("
-        "SELECT 1 FROM response_actions x "
-        "WHERE x.incident_id = i.id AND x.action_type = ?) ORDER BY i.id",
-        (action_type,),
-    ).fetchall()
 
 
 def add_action(

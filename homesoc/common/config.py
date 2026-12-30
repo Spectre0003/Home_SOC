@@ -111,10 +111,6 @@ DEFAULTS: dict = {
         # are further apart than this.
         "gap_minutes": 60,
     },
-    "response": {
-        "severities": ["CRITICAL"],
-        "action_type": "block_ip",
-    },
     "reporting": {
         "recent_limit": 10,
     },
@@ -132,7 +128,6 @@ DEFAULTS: dict = {
 }
 
 
-VALID_SEVERITIES = {"CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"}
 VALID_LOG_LEVELS = {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}
 
 # pypsrp's supported auth mechanisms. "ntlm" is the practical default
@@ -283,6 +278,29 @@ def _move_old_settings(user: dict) -> list:
             )
 
         user["rules"] = {**rules, "overrides": overrides}
+
+    # Which actions to simulate is up to each rule now. Unlike a
+    # threshold, the old setting cannot be translated without reading the
+    # rules.
+
+    response = user.pop("response", None)
+
+    if response is not None:
+
+        changed = response not in (
+            {"severities": ["CRITICAL"], "action_type": "block_ip"}, {}
+        )
+
+        notices.append(
+            "the 'response' section is no longer used and can be deleted; "
+            "each rule has its own response"
+            + (
+                ". Yours differed from the default: set rules.overrides."
+                "<rule>.response instead"
+                if changed
+                else ""
+            )
+        )
 
     # Whatever is left in these sections was never a setting, and is
     # reported as unknown. Empty ones were just the old example file.
@@ -515,21 +533,6 @@ class Config:
         except context.ContextError as error:
             raise ConfigError(str(error)) from error
 
-        severities = self.get("response.severities")
-
-        if not isinstance(severities, list) or not severities:
-            raise ConfigError(
-                "response.severities must be a non-empty list"
-            )
-
-        for severity in severities:
-
-            if severity not in VALID_SEVERITIES:
-                raise ConfigError(
-                    f"Unknown severity {severity!r} in response.severities. "
-                    f"Valid values: {', '.join(sorted(VALID_SEVERITIES))}"
-                )
-
         winrm_port = self.get("collection.windows.winrm_port")
 
         if not (1 <= winrm_port <= 65535):
@@ -690,10 +693,6 @@ class Config:
     def incident_gap(self) -> timedelta:
         return timedelta(minutes=self.get("incidents.gap_minutes"))
 
-    @property
-    def response_severities(self) -> set:
-        return set(self.get("response.severities"))
-
     def __repr__(self) -> str:
         origin = self.source or "built-in defaults"
         return f"<Config source={origin} home={self.home}>"
@@ -739,7 +738,6 @@ if __name__ == "__main__":
     print(f"    linux auth log:    {config.linux_auth_log}")
 
     print("\n[+] Typed values:")
-    print(f"    response severities:{sorted(config.response_severities)}")
 
     print("\n[+] Merged configuration:")
     print(json.dumps(config.as_dict(), indent=2, default=str))

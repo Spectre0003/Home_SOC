@@ -75,9 +75,6 @@ def cmd_config(config, args) -> int:
         f"{', '.join(config.get('rules.overrides')) or '(none)'}"
     )
 
-    print("\nResponse:")
-    print(f"  severities          {sorted(config.response_severities)}")
-
     print("\nWindows collection:")
     print(f"  host                {config.windows_host or '(disabled)'}")
 
@@ -207,13 +204,14 @@ def cmd_alerts(config, args) -> int:
 
     from contextlib import closing
 
-    from homesoc.db import alerts, open_database
+    from homesoc.db import alerts, mutes, open_database
     from homesoc.enrich import scoring
 
     limit = args.limit or config.get("reporting.recent_limit")
 
     with closing(open_database(config)) as conn:
         rows = alerts.recent(conn, limit, by_risk=args.by_risk)
+        muted = mutes.all_mutes(conn)
         total = alerts.count(conn)
 
     if not rows:
@@ -232,6 +230,7 @@ def cmd_alerts(config, args) -> int:
         print(
             f"  #{row['id']:<5}{row['severity']:<9}"
             f"risk {row['risk']:<4}{row['rule_id']}"
+            f"{'  (muted)' if mutes.is_muted(muted, row) else ''}"
         )
         print(f"        {start}  ->  {last}")
         print(f"        {row['message']}")
@@ -266,21 +265,121 @@ def cmd_incidents(config, args) -> int:
     return EXIT_OK
 
 
-def _change_incident(config, args, conn) -> None:
+def _current_user() -> str:
+    """
+    Who is logged in, for the records.
+
+    It helps an honest user remember. It proves nothing: anyone who can
+    run this can also edit the database.
+    """
 
     import getpass
+
+    try:
+        return getpass.getuser()
+
+    except (OSError, KeyError, ImportError):
+        return "unknown"
+
+
+def cmd_mute(config, args) -> int:
+    """Mute known activity for a while, list mutes, or end one."""
+
+    from contextlib import closing
+
+    from homesoc.common.patterns import valid_ip
+    from homesoc.db import mutes, open_database, transaction
+    from homesoc.rules import loader
+
+    with closing(open_database(config)) as conn:
+
+        if args.mute_command == "list":
+
+            rows = mutes.all_mutes(conn) if args.all else mutes.active(conn)
+
+            if not rows:
+                print("No mutes" if args.all else "Nothing is muted")
+
+            for row in rows:
+                print(f"  #{row['id']:<4}{mutes.describe(row)}")
+                print(
+                    f"       {row['starts_at'][:16].replace('T', ' ')}  ->  "
+                    f"{row['ends_at'][:16].replace('T', ' ')} (UTC)"
+                )
+                print(f"       {row['actor']}: {row['reason']}\n")
+
+            return EXIT_OK
+
+        if args.mute_command == "end":
+
+            with transaction(conn):
+                ended = mutes.end(conn, args.mute)
+
+            if not ended:
+                logger.error("No mute #%d in effect", args.mute)
+                return EXIT_FAILED
+
+            logger.info("Mute #%d ended", args.mute)
+            return EXIT_OK
+
+        length = loader.parse_duration(args.length)
+
+        problem = None
+
+        if not (args.source or args.account or args.rule):
+            problem = "Say what to mute: --source, --account or --rule"
+
+        elif args.source and valid_ip(args.source) is None:
+            problem = f"{args.source!r} is not an address"
+
+        elif args.rule and args.rule not in {
+            rule.rule_id for rule in loader.load(config)
+        }:
+            problem = f"No rule {args.rule!r}; see 'homesoc rules list'"
+
+        elif length is None:
+            problem = f"{args.length!r} should look like 30m, 2h or 7d"
+
+        elif length > mutes.MAX_LENGTH:
+            problem = f"A mute can last at most {mutes.MAX_LENGTH.days} days"
+
+        elif not args.reason.strip():
+            problem = "The reason is empty"
+
+        if problem:
+            logger.error("%s", problem)
+            return EXIT_USAGE
+
+        with transaction(conn):
+
+            number = mutes.add(
+                conn,
+                source_ip=valid_ip(args.source),
+                user_name=args.account,
+                rule_id=args.rule,
+                length=length,
+                actor=_current_user(),
+                reason=" ".join(args.reason.split()),
+            )
+
+        row = mutes.all_mutes(conn)[0]
+
+        logger.info(
+            "Mute #%d: %s, from now until %s UTC",
+            number,
+            mutes.describe(row),
+            row["ends_at"][:16].replace("T", " "),
+        )
+
+    return EXIT_OK
+
+
+def _change_incident(config, args, conn) -> None:
 
     from homesoc import cases
     from homesoc.db import incidents
 
-    # Who is logged in, for the history. This is a record for an honest
-    # user, not proof: anyone who can run this can also edit the database.
-
-    try:
-        actor = getpass.getuser()
-
-    except (OSError, KeyError, ImportError):
-        actor = "unknown"
+    actor = _current_user()
 
     action = args.incident_command
 
@@ -751,6 +850,7 @@ COMMANDS = {
     "summary": (cmd_summary, "Summarise the stored alerts"),
     "incidents": (cmd_incidents, "Group new alerts into incidents"),
     "incident": (cmd_incident, "List, show and work on incidents"),
+    "mute": (cmd_mute, "Mute known activity for a while"),
     "respond": (cmd_respond, "Generate simulated response actions"),
     "dashboard": (cmd_dashboard, "Regenerate the static HTML dashboard"),
     "rules": (cmd_rules, "List or check the detection rules"),
@@ -913,6 +1013,39 @@ def build_parser() -> argparse.ArgumentParser:
                         help="confirmed: a real attack. test: your own. "
                         "false-positive: harmless activity",
                     )
+
+        if name == "mute":
+
+            mute_sub = subparser.add_subparsers(
+                dest="mute_command", metavar="ACTION", required=True
+            )
+
+            adding = mute_sub.add_parser(
+                "add", parents=[common], help="Mute activity from now on"
+            )
+
+            adding.add_argument("--source", metavar="IP", help="From this address")
+            adding.add_argument("--account", metavar="NAME", help="For this account")
+            adding.add_argument("--rule", metavar="ID", help="Found by this rule")
+
+            adding.add_argument(
+                "--for", dest="length", required=True, metavar="TIME",
+                help="How long, such as 30m, 2h or 7d (at most 30d)",
+            )
+
+            adding.add_argument(
+                "--reason", required=True, metavar="TEXT", help="Why"
+            )
+
+            mute_sub.add_parser(
+                "list", parents=[common], help="Show what is muted"
+            ).add_argument(
+                "--all", action="store_true", help="Include mutes that have ended"
+            )
+
+            mute_sub.add_parser(
+                "end", parents=[common], help="End a mute early"
+            ).add_argument("mute", type=int, metavar="NUMBER")
 
         if name == "coverage":
             subparser.add_argument(

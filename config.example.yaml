@@ -106,14 +106,16 @@ rules:
   directory: null
 
   # Adjust a rule for your environment without editing its file. You can
-  # set enabled, severity, threshold, and gap (or within, for a sequence
-  # rule). For example:
+  # set enabled, severity, threshold, response, and gap (or within, for a
+  # sequence rule). For example:
   #
   #   overrides:
   #     linux-failed-logins:
   #       threshold: 10
   #     linux-sudo-failure:
   #       enabled: false
+  #     linux-password-spray:
+  #       response: [block_ip, ticket]    # simulated, like every response
   overrides: {}
 
 
@@ -155,18 +157,6 @@ enrichment:
 
 incidents:
   gap_minutes: 60
-
-
-# ---------------------------------------------
-# RESPONSE
-# ---------------------------------------------
-# Which incident severities produce a simulated response action.
-# Widen to [CRITICAL, HIGH] to include uncorrelated brute force.
-# All actions remain log-only; nothing is enforced.
-
-response:
-  severities: [CRITICAL]
-  action_type: block_ip
 
 
 # ---------------------------------------------

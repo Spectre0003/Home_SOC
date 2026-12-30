@@ -9,7 +9,7 @@
     "message": "Authentication attack pattern detected: 6 failed login attempts followed by a successful login for account admin from 198.51.100.20.",
     "incident": 1,
     "status": "open",
-    "action_target": "198.51.100.20"
+    "response": "block_ip 198.51.100.20, ticket INC-00001"
   },
   {
     "rule_id": "linux-brute-force-source",
@@ -21,7 +21,7 @@
     "message": "Brute-force activity detected from 198.51.100.20 (6 failed login attempts).",
     "incident": 1,
     "status": "open",
-    "action_target": "198.51.100.20"
+    "response": "block_ip 198.51.100.20, ticket INC-00001"
   },
   {
     "rule_id": "linux-failed-logins",
@@ -33,7 +33,7 @@
     "message": "Multiple failed login attempts detected (6 attempts).",
     "incident": 1,
     "status": "open",
-    "action_target": "198.51.100.20"
+    "response": "block_ip 198.51.100.20, ticket INC-00001"
   },
   {
     "rule_id": "linux-brute-force-source",
@@ -45,7 +45,7 @@
     "message": "Brute-force activity detected from 198.51.100.21 (6 failed login attempts).",
     "incident": 2,
     "status": "open",
-    "action_target": null
+    "response": "block_ip 198.51.100.21"
   },
   {
     "rule_id": "linux-failed-logins",
@@ -57,7 +57,7 @@
     "message": "Multiple failed login attempts detected (6 attempts).",
     "incident": 2,
     "status": "open",
-    "action_target": null
+    "response": "block_ip 198.51.100.21"
   },
   {
     "rule_id": "linux-password-spray",
@@ -69,7 +69,7 @@
     "message": "Password spraying detected from 198.51.100.21 (6 different Linux accounts tried).",
     "incident": 2,
     "status": "open",
-    "action_target": null
+    "response": "block_ip 198.51.100.21"
   },
   {
     "rule_id": "linux-slow-brute-force",
@@ -81,7 +81,7 @@
     "message": "Slow brute-force activity detected from 198.51.100.22 (12 failed login attempts).",
     "incident": 3,
     "status": "open",
-    "action_target": null
+    "response": null
   },
   {
     "rule_id": "correlated-failures-then-success",
@@ -93,7 +93,7 @@
     "message": "Authentication attack pattern detected: 5 failed login attempts followed by a successful login for account labuser from 198.51.100.30.",
     "incident": 4,
     "status": "open",
-    "action_target": "198.51.100.30"
+    "response": "block_ip 198.51.100.30, ticket INC-00004"
   },
   {
     "rule_id": "windows-failed-logons",
@@ -105,7 +105,7 @@
     "message": "Multiple Windows failed login attempts detected (5 attempts).",
     "incident": 4,
     "status": "open",
-    "action_target": "198.51.100.30"
+    "response": "block_ip 198.51.100.30, ticket INC-00004"
   },
   {
     "rule_id": "windows-failed-logons-account",
@@ -117,7 +117,7 @@
     "message": "Repeated failed Windows logins detected for account labuser (5 attempts).",
     "incident": 4,
     "status": "open",
-    "action_target": "198.51.100.30"
+    "response": "block_ip 198.51.100.30, ticket INC-00004"
   },
   {
     "rule_id": "windows-rdp-public-source",
@@ -129,6 +129,6 @@
     "message": "Remote desktop logon to account labuser from public address 8.8.4.4.",
     "incident": 5,
     "status": "open",
-    "action_target": null
+    "response": "block_ip 8.8.4.4, ticket INC-00005"
   }
 ]

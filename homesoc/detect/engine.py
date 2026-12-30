@@ -21,7 +21,8 @@ from typing import Dict, Iterable, List, NamedTuple, Optional, Tuple
 from homesoc.common.log import get_logger
 from homesoc.db import alerts as alert_store
 from homesoc.db import events as event_store
-from homesoc.db import transaction
+from homesoc.db import mutes as mute_store
+from homesoc.db import timefmt, transaction
 from homesoc.db.alerts import Alert
 from homesoc.enrich import scoring
 from homesoc.ingest import current_database
@@ -44,6 +45,7 @@ class Outcome(NamedTuple):
     new: List[str]
     updated: int
     unchanged: int
+    muted: int = 0
 
 
 # =============================================
@@ -312,14 +314,26 @@ def evaluate(rule: Rule, events: List[Event]) -> List[Alert]:
     return _threshold(rule, events)
 
 
+def _as_stored(alert: Alert) -> dict:
+    """An alert with its times as the database has them."""
+
+    return {
+        **alert._asdict(),
+        "window_start": timefmt.to_db(alert.window_start),
+        "last_event_at": timefmt.to_db(alert.last_event_at),
+    }
+
+
 def record_alerts(
     conn: sqlite3.Connection, alerts: Iterable[Alert]
 ) -> Outcome:
-    """Store alerts, and announce the ones not seen before."""
+    """Store alerts, and announce the new ones that are not muted."""
 
     new: List[str] = []
 
-    updated = unchanged = 0
+    updated = unchanged = muted = 0
+
+    mutes = mute_store.all_mutes(conn)
 
     with transaction(conn):
 
@@ -334,13 +348,19 @@ def record_alerts(
             elif result == alert_store.UNCHANGED:
                 unchanged += 1
 
+            elif mute_store.is_muted(mutes, _as_stored(alert)):
+                muted += 1
+                logger.debug("Muted: %s", alert.message)
+
             else:
                 new.append(alert.message)
 
     for message in new:
         logger.warning("ALERT %s", message)
 
-    return Outcome(new=new, updated=updated, unchanged=unchanged)
+    return Outcome(
+        new=new, updated=updated, unchanged=unchanged, muted=muted
+    )
 
 
 def _log_activity(conn: sqlite3.Connection, events: List[Event]) -> None:
@@ -408,9 +428,10 @@ def run(config, platform: Optional[str] = None) -> Outcome:
             scoring.update_all(conn, config.context)
 
     logger.info(
-        "%d rule(s) run. Alerts: %d new, %d updated, %d already known",
+        "%d rule(s) run. Alerts: %d new, %d muted, %d updated, %d already known",
         len(rules),
         len(outcome.new),
+        outcome.muted,
         outcome.updated,
         outcome.unchanged,
     )

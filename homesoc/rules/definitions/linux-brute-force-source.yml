@@ -15,5 +15,6 @@ threshold: 5
 gap: 60m
 
 message: "Brute-force activity detected from {source.ip} ({count} failed login attempts)."
+response: [block_ip]
 false_positives:
   - A script or client still using an old password

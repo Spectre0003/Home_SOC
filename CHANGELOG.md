@@ -3,6 +3,38 @@
 All notable changes to this project are documented here.
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.7.0] - 2026-12-30
+
+Stage 7 of the v2.0 roadmap: incidents are cases. Each attack is one incident, which
+can be investigated, closed with a verdict, and reopened.
+
+### Added
+- `homesoc incident list`, `show`, `start`, `note`, `close` and `reopen`
+- A history of every change to an incident, which the database protects
+- `homesoc mute add`, `list` and `end`, for known activity
+- `response` in rules: `block_ip` and `ticket`, both simulated
+- `incidents.gap_minutes`
+- ADR 0008 (incident lifecycle)
+
+### Changed
+- Alerts from the same attack share an incident
+- An incident is titled after its most serious, most specific alert
+- A closed incident reopens if the attack goes on
+- Incidents closed as false positives no longer raise the risk of later alerts from
+  their source
+
+### Fixed
+- **D14** — alerts from different rules about one attack opened separate incidents
+
+### Removed
+- The `response` section of `config.yaml`. Each rule has its own response
+
+### Migration
+- Migration 0007 clears the old incidents and simulated actions. The next run groups
+  the existing alerts into new incidents, with new numbers
+- HIGH findings now call for a simulated block, not only CRITICAL ones. Change this with
+  `rules.overrides.<rule>.response`
+
 ## [1.6.0] - 2026-12-30
 
 Stage 6 of the v2.0 roadmap: alerts come with context and a risk score, so the most

@@ -6,7 +6,7 @@ A small, custom Security Operations Center (SOC) lab built to learn and demonstr
 
 ## Current Progress
 
-v1.0 completed the core SOC detection and reporting pipeline. v1.1 restructured that pipeline into an installable, configurable Python package. v1.2 replaced regex-scraped log lines with a normalized event schema and real parsers, and replaced the manual Windows collection script with an automated WinRM pull — verified against real Linux and Windows data, including a live diagnosis and fix of a genuine data-corruption bug. v1.3 moved everything the pipeline remembers into a SQLite database, so each finding is recorded once however often the pipeline runs. v1.4 moved the detections out of Python into rule files, so adding a detection means adding a file. v1.5 runs every check automatically on each push, and closed a hole that let an attacker forge log entries through the username they tried. v1.6 gives every alert a risk score, based on what is known about the machine, account and source, and shows how the score came about.
+v1.0 completed the core SOC detection and reporting pipeline. v1.1 restructured that pipeline into an installable, configurable Python package. v1.2 replaced regex-scraped log lines with a normalized event schema and real parsers, and replaced the manual Windows collection script with an automated WinRM pull — verified against real Linux and Windows data, including a live diagnosis and fix of a genuine data-corruption bug. v1.3 moved everything the pipeline remembers into a SQLite database, so each finding is recorded once however often the pipeline runs. v1.4 moved the detections out of Python into rule files, so adding a detection means adding a file. v1.5 runs every check automatically on each push, and closed a hole that let an attacker forge log entries through the username they tried. v1.6 gives every alert a risk score, based on what is known about the machine, account and source, and shows how the score came about. v1.7 turns alerts into cases: one for each attack, which can be investigated, closed with a verdict, and reopened.
 
 - Linux log collection
 - Linux authentication and sudo analysis
@@ -25,9 +25,10 @@ v1.0 completed the core SOC detection and reporting pipeline. v1.1 restructured 
 - SQLite datastore with migrations, backups and retention (v1.3)
 - Detections as YAML rules, mapped to MITRE ATT&CK (v1.4)
 - Test suite with log samples, run by CI on every push (v1.5)
-- **Risk scores with reasons, and an ATT&CK coverage map (v1.6)**
+- Risk scores with reasons, and an ATT&CK coverage map (v1.6)
+- **Incidents as cases, with verdicts, a permanent history and muting (v1.7)**
 
-**Current stage:** v1.6 complete. See `ROADMAP.md` for the ten-stage plan through v2.0.
+**Current stage:** v1.7 complete. See `ROADMAP.md` for the ten-stage plan through v2.0.
 
 ## Installation
 
@@ -93,7 +94,7 @@ Key settings:
 | `rules.directory` | A folder of your own rules, used as well as the built-in ones |
 | `enrichment.*` | Your machines, privileged accounts and blocklist — see Risk Scores below |
 | `rules.overrides` | Changes to individual rules — see Detection Rules below |
-| `response.severities` | Which severities trigger a simulated action |
+| `incidents.gap_minutes` | Alerts from one source further apart than this are separate incidents (default 60) |
 | `retention.events_days` | Age at which `homesoc db prune` deletes events (default 90) |
 | `retention.files_days` | Age at which it deletes collected log files (default 14) |
 
@@ -153,10 +154,10 @@ Windows Endpoint                Linux (SOC server)
       |     v                         |
       |   alerts                      |
       |     |  context, risk score    |
-      |     |  one incident per alert |
+      |     |  grouped by attack      |
       |     v                         |
       |   incidents                   |
-      |     |  severity gate          |
+      |     |  each rule's response   |
       |     v                         |
       |   response actions            |
       |   (simulated)                 |
@@ -182,6 +183,7 @@ homesoc/
 +-- homesoc/                     # the installable package
 |   +-- cli.py                   # single entry point, subcommand dispatch
 |   +-- ingest.py                # collected files -> database (v1.3)
+|   +-- cases.py                 # working on an incident (v1.7)
 |   +-- retention.py             # deletes old events and log files (v1.3)
 |   |
 |   +-- common/                  # shared across every stage
@@ -196,7 +198,8 @@ homesoc/
 |   |   +-- migrations/*.sql     # the schema, as numbered files
 |   |   +-- events.py            # events and observations
 |   |   +-- alerts.py            # alerts
-|   |   +-- incidents.py         # incidents and response actions
+|   |   +-- incidents.py         # incidents, their history, response actions
+|   |   +-- mutes.py             # muted activity
 |   |   +-- state.py             # collector watermarks, retention horizon
 |   |   +-- stats.py             # `homesoc db stats`
 |   |   +-- timefmt.py           # the one timestamp format
@@ -262,7 +265,10 @@ Everything the pipeline remembers is in one SQLite file (ADR 0004).
 | `events` | An authentication event | `event_id`, a hash of the raw log entry |
 | `observations` | A sudo command or a Windows 4672 record, counted but not an event | The same kind of hash |
 | `alerts` | A finding | Rule, entity and start of the activity |
-| `incidents` | The case opened for an alert | `alert_id` |
+| `incidents` | An attack, as a case to work on | Its number |
+| `incident_alerts` | An alert's place in an incident | `alert_id` |
+| `incident_history` | Something that happened to an incident; cannot be changed | Its number |
+| `mutes` | Known activity, muted for a while | Its number |
 | `response_actions` | A simulated response | Incident and action type |
 | `collected_files` | A log file already ingested | File name |
 | `collector_state` | A collector's position, or the retention horizon | Collector and source |
@@ -309,7 +315,7 @@ homesoc rules check my-rule.yml # validate a file you are writing
 
 ### Tuning a rule
 
-Set `enabled`, `severity`, `threshold`, `gap` or `lasting` (`within` instead of the last two for a sequence rule) in `config.yaml`. The rule file stays as it is, so updates to it don't conflict with your changes.
+Set `enabled`, `severity`, `threshold`, `response`, `gap` or `lasting` (`within` instead of the last two for a sequence rule) in `config.yaml`. The rule file stays as it is, so updates to it don't conflict with your changes.
 
 ```yaml
 rules:
@@ -342,6 +348,7 @@ threshold: 1
 gap: 60m                     # a longer pause than this starts a new alert
 
 message: "SSH login attempt as root from {source.ip} ({count} attempts)."
+response: [block_ip]         # optional: block_ip, ticket. Always simulated
 false_positives:
   - An administrator who forgot to use their own account
 ```
@@ -425,6 +432,67 @@ $ homesoc alerts --by-risk
 
 Scores are recalculated on every run, so a machine described later changes the alerts already stored. Nothing is looked up online.
 
+## Handling Incidents
+
+Alerts from one source, no more than an hour apart, become one incident. A password spray that triggers three rules is one case.
+
+```text
+open  ->  investigating  ->  closed: confirmed, test or false-positive
+  ^                             |
+  +--------- reopened ----------+
+```
+
+**1. See what needs attention.** Closed incidents are left out unless you ask for them.
+
+```bash
+homesoc incident list
+homesoc incident list --min-risk 80
+homesoc incident list --status all
+```
+
+**2. Look at one.** This shows the risk and its reasons, the source and target, every alert, the logins behind them, the response, and the history.
+
+```bash
+homesoc incident show INC-00005
+```
+
+**3. Work on it.**
+
+```bash
+homesoc incident start INC-00005
+homesoc incident note INC-00005 --note "Six accounts, one password each"
+```
+
+**4. Close it, with a verdict and a reason.** Several can be closed at once.
+
+```bash
+homesoc incident close INC-00005 --as test --note "Hydra from Kali"
+```
+
+| Verdict | Meaning | Effect |
+|---|---|---|
+| `confirmed` | A real attack | Raises the risk of later alerts from its source |
+| `test` | Your own testing | The same: it was an attack, just yours |
+| `false-positive` | Harmless, such as a mistyped password | No longer counts against its source |
+
+If you were wrong, use `homesoc incident reopen INC-00005 --note "..."`. A closed incident also reopens by itself if the same attack goes on.
+
+Every step is recorded with who took it and when, and the database refuses to change or delete that history.
+
+### Muting
+
+Before a test, mute the machine you are testing from:
+
+```bash
+homesoc mute add --source 192.168.8.20 --for 2h --reason "Hydra tests"
+homesoc mute list
+homesoc mute end 1
+```
+
+You can also mute an `--account`, a `--rule`, or a combination, in which case all of it has to match. Muted alerts are still stored and listed, but open no incident.
+
+A mute can't hide more than intended. It covers only what happens after you make it, for at most 30 days, and an attack that outlasts it is shown.
+
 ## ATT&CK Coverage
 
 ```bash
@@ -503,10 +571,13 @@ Adds what an alert means on this network. `context.py` reads the `enrichment` se
 Total alert count, severity breakdown, top source IPs (flagging any outside RFC1918 space), recent alerts, and a high-level assessment.
 
 ### `homesoc/report/incidents.py`
-Opens one incident for each alert that has none. The severity, account, source and event count stay on the alert and are looked up from there, so an incident always reflects its alert's current state.
+Groups new alerts into incidents, reopens closed ones whose attack went on, and prints incidents. An incident reads its severity, account, source and risk from its alerts, so it always reflects their current state.
+
+### `homesoc/cases.py`
+The changes a person can make to an incident, which of them are possible in each status, and their record in the history.
 
 ### `homesoc/respond/actions.py`
-Generates **log-only, simulated** response actions for incidents meeting the configured severity gate with a known source IP. No firewall rules, `hosts.deny` entries, or other system-level changes are made. The gate and action type are configuration, and the database accepts no status other than `simulated`.
+Records the **simulated** response each rule calls for, once per incident: `block_ip` for the source address, or `ticket`. Nothing is carried out. No firewall rule, `hosts.deny` entry or outside ticket is made, and the database accepts no status other than `simulated`.
 
 ### `homesoc/report/dashboard.py`
 Writes a single self-contained `dashboard.html` with no external CSS or JS, so it works fully offline. Shows summary counts, top source addresses, open incidents by highest risk with the reasons for each score, ATT&CK coverage, and recent response actions.
@@ -530,7 +601,7 @@ homesoc analyze --platform windows
 homesoc alerts --limit 20       # stored alerts, latest activity first
 homesoc alerts --by-risk        # highest risk first
 homesoc summary
-homesoc incidents
+homesoc incidents               # group new alerts into incidents
 homesoc respond
 homesoc dashboard
 ```
@@ -570,7 +641,8 @@ homesoc -c /tmp/test.yaml run   # run against an isolated config
 | YAML rule engine (v1.4) | Complete |
 | Full test suite and CI (v1.5) | Complete |
 | Enrichment and risk scoring (v1.6) | Complete |
-| Incident lifecycle (v1.7) | Planned |
+| Incident lifecycle (v1.7) | Complete |
+| Continuous ingestion and notifications (v1.8) | Planned |
 
 ## Testing & Validation
 
@@ -632,6 +704,10 @@ The five new rules have tests for firing, for staying quiet just below their thr
 
 **Fix:** a source behind an earlier serious alert is no longer trusted for its logins, and adds points instead. With the change, that spray scores 85 instead of 60. The case is now a test.
 
+### v1.7 verification
+
+The two attack samples raise 11 alerts from five separate attacks, and give exactly five incidents. Tests also cover two attackers at once, an attack that continues after its incident was closed, every change that should be refused, and mutes that must not hide earlier or later activity.
+
 ## Testing
 
 ```bash
@@ -656,10 +732,8 @@ A new detection needs a test that it fires, and a test that it stays quiet just 
 
 This is a learning/portfolio SOC, not a production system. Known gaps, by design or by scope. `ROADMAP.md` tracks each with a defect ID and the stage that addresses it.
 
-- **Different alerts for one attack aren't grouped.** A brute force that succeeds triggers at least two rules, and a password spray can trigger three, each opening its own incident. (D14 — Stage 7)
-- **Incident status never transitions.** Every incident defaults to `open`; nothing closes, triages, or re-scores one. (Stage 7)
-- **A false alarm counts against its source for good.** After a HIGH or CRITICAL alert, later ones from the same address score 10 points more, even if the first was a mistyped password. (Stage 7)
-- **Response only covers CRITICAL incidents with a known source IP.** Configurable now, but HIGH and MEDIUM incidents get no action by default. (Stage 7)
+- **An attacker who changes address becomes a new incident.** Alerts are grouped by source.
+- **There is one user.** The history records who was logged in, but there are no roles, and incidents cannot be assigned.
 - **Response actions are simulated, log-only.** Nothing is wired to a firewall or other enforcement point — a deliberate boundary, not an oversight.
 - **A failed Windows collection doesn't fail the run.** It is logged as an error, but `homesoc run` still reports "Pipeline complete" if Linux collection worked. (Stage 8)
 - **Retention isn't automatic.** `homesoc db prune` has to be run by hand or scheduled. (Stage 8)

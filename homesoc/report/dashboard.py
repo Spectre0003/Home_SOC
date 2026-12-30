@@ -18,6 +18,7 @@ from typing import Dict, List, NamedTuple, Tuple
 from homesoc.common.log import get_logger
 from homesoc.db import alerts as alert_store
 from homesoc.db import incidents as incident_store
+from homesoc.db import mutes as mute_store
 from homesoc.db import open_database, timefmt
 from homesoc.enrich.attack import Coverage, coverage
 from homesoc.enrich.context import Context
@@ -227,7 +228,7 @@ TEMPLATE = """<!DOCTYPE html>
 <body>
 
 <h1>Home SOC Dashboard</h1>
-<p class="subtitle">Generated {generated_at}. All times are UTC.</p>
+<p class="subtitle">Generated {generated_at}. All times are UTC.{muted}</p>
 
 <div class="cards">
     <div class="card"><div class="value">{total_alerts}</div><div class="label">Total Alerts</div></div>
@@ -279,6 +280,7 @@ def generate(config) -> DashboardResult:
 
     with closing(open_database(config)) as conn:
 
+        muted = mute_store.active(conn)
         techniques = alert_store.count_by_technique(conn)
         severities = alert_store.count_by_severity(conn)
         sources = alert_store.top_sources(conn, 10)
@@ -293,6 +295,15 @@ def generate(config) -> DashboardResult:
 
     output = TEMPLATE.format(
         generated_at=when(timefmt.utc_now_db()),
+        muted=cell(
+            " Muted now: "
+            + "; ".join(
+                f"{mute_store.describe(mute)} until {when(mute['ends_at'])}"
+                for mute in muted
+            )
+        )
+        if muted
+        else "",
         total_alerts=total_alerts,
         critical=severities.get("CRITICAL", 0),
         high=severities.get("HIGH", 0),
