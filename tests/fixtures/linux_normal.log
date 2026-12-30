@@ -1,0 +1,13 @@
+2026-11-04T08:01:12.104233+00:00 soc-server sshd[2101]: Accepted publickey for alice from 192.0.2.10 port 50122 ssh2: ED25519 SHA256:kq3vT0m2Yw0yVbHqQ9f1mZr8m4Jc7sD5uX2nL6pE1aQ
+2026-11-04T08:01:12.110871+00:00 soc-server sshd[2101]: pam_unix(sshd:session): session opened for user alice(uid=1000) by alice(uid=0)
+2026-11-04T08:01:12.140022+00:00 soc-server systemd-logind[811]: New session 14 of user alice.
+2026-11-04T08:05:40.551020+00:00 soc-server sudo:    alice : TTY=pts/0 ; PWD=/home/alice ; USER=root ; COMMAND=/usr/bin/apt update
+2026-11-04T08:05:40.553177+00:00 soc-server sudo: pam_unix(sudo:session): session opened for user root(uid=0) by alice(uid=1000)
+2026-11-04T08:05:58.020411+00:00 soc-server sudo: pam_unix(sudo:session): session closed for user root
+2026-11-04T08:17:01.312098+00:00 soc-server CRON[2188]: pam_unix(cron:session): session opened for user root(uid=0) by root(uid=0)
+2026-11-04T09:30:05.700164+00:00 soc-server sshd[2240]: Failed password for bob from 192.0.2.11 port 50310 ssh2
+2026-11-04T09:30:11.044820+00:00 soc-server sshd[2240]: Accepted password for bob from 192.0.2.11 port 50310 ssh2
+2026-11-04T09:44:51.250117+00:00 soc-server sshd[2240]: Received disconnect from 192.0.2.11 port 50310:11: disconnected by user
+2026-11-04T09:44:51.250893+00:00 soc-server sshd[2240]: Disconnected from user bob 192.0.2.11 port 50310
+2026-11-04T10:12:09.118244+00:00 soc-server sudo:      bob : TTY=pts/1 ; PWD=/home/bob ; USER=root ; COMMAND=/usr/bin/grep authentication failure /var/log/auth.log
+2026-11-04T11:02:33.900231+00:00 soc-server sshd[2305]: Connection closed by 192.0.2.12 port 41022 [preauth]

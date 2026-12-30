@@ -1,25 +1,21 @@
 """
 Linux authentication log parsing.
 
-Turns raw ``auth.log`` text into a list of normalized :class:`Event`
-objects. This is a pure function: given text, it returns events. It
-does not read files, does not decide what counts as an alert, and does
-not know about thresholds — all of that is Stage 2 pass 2d, once
-``homesoc.detect`` is rewired to consume this instead of scanning lines
-itself.
+Turns ``auth.log`` text into normalized :class:`Event` objects. Pure
+functions: no files, no thresholds, no idea of what counts as an alert.
 
-Two authentication actions are recognised, matching what v1.0 detected:
+Two authentication actions are recognised:
 
-    ssh_login   — "Failed password" / "Accepted password" / "Accepted publickey"
-    sudo_auth   — a sudo PAM authentication failure
+    ssh_login   sshd accepting or refusing a login
+    sudo_auth   sudo refusing a password
 
-Sudo *command execution* (a successful sudo invocation, logged with
-``COMMAND=``) is deliberately not modelled as an Event here. It is an
-audit record of a command being run, not an authentication outcome —
-nothing about it succeeded or failed in the sense this schema captures.
-v1.0 only ever used it for an informational log line, never an alert;
-:func:`count_sudo_commands` below preserves that without stretching the
-schema to cover something it doesn't fit.
+A command run through sudo is not an Event. It records something being
+done, not an attempt that succeeded or failed; ingest counts those
+separately, with :func:`is_sudo_command`.
+
+Account names come from whoever is connecting and can contain nearly
+anything, including text that looks like a log message. See
+:mod:`homesoc.common.patterns` for how that is kept from being believed.
 """
 
 from __future__ import annotations
@@ -29,6 +25,7 @@ from typing import List, Optional
 
 from homesoc.common import patterns
 from homesoc.common.log import get_logger
+from homesoc.common.patterns import LinuxLine
 from homesoc.parse.event import (
     ACTION_SSH_LOGIN,
     ACTION_SUDO_AUTH,
@@ -43,155 +40,63 @@ logger = get_logger(__name__)
 
 
 # =============================================
-# SUDO FIELD EXTRACTION
+# SSH
 # =============================================
 #
-# A sudo authentication failure is logged by pam_unix roughly as:
+# The account is matched greedily, so the address is the last one in the
+# message: the one sshd wrote, not one inside the account name.
+#
+# Refused public keys are left out. sshd logs them only at a raised log
+# level, and a client normally offers several keys before one works.
+# =============================================
+
+_SSH = re.compile(
+    r"(?:"
+    r"Failed (?:password|keyboard-interactive/pam)"
+    r"|(?P<accepted>Accepted) \S+"
+    r") for (?:invalid user )?(?P<account>.*)"
+    r" from (?P<ip>\S+) port \d+(?: ssh2)?(?:: .*)?"
+)
+
+
+def _is_sshd(line: LinuxLine) -> bool:
+
+    # OpenSSH 9.8 split the part that handles logins into sshd-session.
+
+    return line.process in ("sshd", "sshd-session")
+
+
+# =============================================
+# SUDO
+# =============================================
+#
+# A refused password is logged by PAM roughly as:
 #
 #   sudo: pam_unix(sudo:auth): authentication failure; logname=
 #   uid=1000 euid=0 tty=/dev/pts/0 ruser= rhost=  user=alice
 #
-# Field order varies across distributions and some fields are commonly
-# blank. A generic key=value scan is more robust than anchoring to a
-# specific order.
+# Field order varies and some are commonly blank, so the fields are read
+# as key=value pairs.
 #
-# Which field identifies the *invoking* account — the person who
-# mistyped their password — is a genuine limitation, not a detail this
-# regex gets wrong: for a local terminal session, that account is not
-# present in the syslog message at all. ruser/logname, and rhost for
-# the source address, are only populated for remote or su-driven
-# invocations. "user=" is the *target* account (almost always "root")
-# and is not who the parser should report as the actor.
+# For a local session, the account that typed the password may not be in
+# the message at all: ruser and logname are filled in only sometimes, and
+# user= is not reliably the person typing. None is the honest answer then.
 # =============================================
 
-_KV_TOKEN = re.compile(r"(\w+)=(\S*)")
+_SUDO_FAILURE = re.compile(r"pam_\w+\(sudo:auth\): authentication failure;?(.*)")
+
+_KEY_VALUE = re.compile(r"(\w+)=(\S*)")
 
 
-def _sudo_fields(line: str) -> dict:
-    return dict(_KV_TOKEN.findall(line))
+def is_sudo_command(raw: str) -> bool:
+    """Whether a log line records a command run through sudo."""
 
+    line = patterns.parse_linux_line(raw)
 
-def _non_empty(value: Optional[str]) -> Optional[str]:
-    return value if value else None
-
-
-def sudo_actor(line: str) -> Optional[str]:
-    """
-    The account that attempted sudo, where the log line makes it known.
-
-    Returns None when the invocation was from a local terminal session,
-    which is the common case and not a parsing failure — the account is
-    simply not in the message.
-    """
-
-    fields = _sudo_fields(line)
-
-    return _non_empty(fields.get("ruser")) or _non_empty(fields.get("logname"))
-
-
-def sudo_source_host(line: str) -> Optional[str]:
-    """The remote host field, when the sudo invocation came from one."""
-
-    return _non_empty(_sudo_fields(line).get("rhost"))
-
-
-def _sudo_source_ip(line: str) -> Optional[str]:
-    """
-    ``rhost`` as a validated IPv4 address, or None.
-
-    ``rhost`` is only populated for a remote-driven sudo invocation —
-    the common local-tty case leaves it blank, correctly yielding no
-    source IP. When it is present it is usually an address rather than
-    a hostname, but it is validated the same way SSH's source IP is
-    rather than trusted as-is.
-    """
-
-    host = sudo_source_host(line)
-
-    if not host or not patterns.IPV4.fullmatch(host):
-        return None
-
-    return host
-
-
-# =============================================
-# SSH LOGIN LINES
-# =============================================
-
-
-def _extract_ip(match, group: str = "ip") -> Optional[str]:
-    """
-    The IP from a regex match, validated as an actual IPv4 address.
-
-    The capturing group is ``\\S+`` and can therefore match a hostname
-    or garbage if the log line's shape is unexpected. Anything that
-    doesn't validate as an address is treated as unknown rather than
-    stored as a guess.
-    """
-
-    if match is None:
-        return None
-
-    value = match.group(group)
-
-    if not value or not patterns.IPV4.fullmatch(value):
-        return None
-
-    return value
-
-
-def _ssh_event(line: str, timestamp, host: Optional[str]) -> Optional[Event]:
-
-    if "Failed password" in line:
-
-        match = patterns.LINUX_FAILED_PASSWORD.search(line)
-
-        return Event.create(
-            timestamp=timestamp,
-            platform=PLATFORM_LINUX,
-            category=CATEGORY_AUTHENTICATION,
-            action=ACTION_SSH_LOGIN,
-            outcome=OUTCOME_FAILURE,
-            raw=line,
-            user=match.group("account") if match else None,
-            source_ip=_extract_ip(match),
-            host=host,
-        )
-
-    if "Accepted password" in line or "Accepted publickey" in line:
-
-        match = patterns.LINUX_ACCEPTED.search(line)
-
-        return Event.create(
-            timestamp=timestamp,
-            platform=PLATFORM_LINUX,
-            category=CATEGORY_AUTHENTICATION,
-            action=ACTION_SSH_LOGIN,
-            outcome=OUTCOME_SUCCESS,
-            raw=line,
-            user=match.group("account") if match else None,
-            source_ip=_extract_ip(match),
-            host=host,
-        )
-
-    return None
-
-
-def _sudo_event(line: str, timestamp, host: Optional[str]) -> Optional[Event]:
-
-    if not patterns.is_sudo_failure(line):
-        return None
-
-    return Event.create(
-        timestamp=timestamp,
-        platform=PLATFORM_LINUX,
-        category=CATEGORY_AUTHENTICATION,
-        action=ACTION_SUDO_AUTH,
-        outcome=OUTCOME_FAILURE,
-        raw=line,
-        user=sudo_actor(line),
-        source_ip=_sudo_source_ip(line),
-        host=host,
+    return (
+        line is not None
+        and line.process == "sudo"
+        and " ; COMMAND=" in line.message
     )
 
 
@@ -200,88 +105,96 @@ def _sudo_event(line: str, timestamp, host: Optional[str]) -> Optional[Event]:
 # =============================================
 
 
+def _fields(line: LinuxLine) -> Optional[dict]:
+    """The event described by *line*, as Event.create arguments, or None."""
+
+    if _is_sshd(line):
+
+        match = _SSH.fullmatch(line.message)
+
+        if match is None:
+            return None
+
+        return {
+            "action": ACTION_SSH_LOGIN,
+            "outcome": OUTCOME_SUCCESS if match["accepted"] else OUTCOME_FAILURE,
+            "user": match["account"] or None,
+            "source_ip": patterns.valid_ip(match["ip"]),
+        }
+
+    if line.process == "sudo":
+
+        match = _SUDO_FAILURE.fullmatch(line.message)
+
+        if match is None:
+            return None
+
+        pairs = dict(_KEY_VALUE.findall(match[1]))
+
+        return {
+            "action": ACTION_SUDO_AUTH,
+            "outcome": OUTCOME_FAILURE,
+            "user": pairs.get("ruser") or pairs.get("logname") or None,
+            "source_ip": patterns.valid_ip(pairs.get("rhost")),
+        }
+
+    return None
+
+
 def parse_auth_log(
-    text: str,
-    host: Optional[str] = None,
-    assume_year: Optional[int] = None,
+    text: str, assume_year: Optional[int] = None
 ) -> List[Event]:
     """
-    Parse ``auth.log`` text into a list of authentication Events.
+    Parse ``auth.log`` text into authentication Events.
 
-    *host* is used when a line carries no extractable hostname of its
-    own — normally not needed, since both timestamp formats are
-    followed by one, but kept as a fallback for a log format that omits
-    it.
-
-    *assume_year* is passed through to timestamp parsing for
-    traditional syslog lines, which carry no year of their own.
+    A message logged several times, but shortened by rsyslog to one
+    line, gives that many events. *assume_year* is for traditional
+    syslog lines, which have no year of their own.
     """
-
-    if not text:
-        return []
 
     events: List[Event] = []
 
     skipped = 0
 
-    for line in text.splitlines():
+    # Not splitlines(): that also splits on characters such as form feed,
+    # which would let an account name start a new "line".
 
-        line = line.strip()
+    for raw in text.split("\n"):
 
-        if not line:
+        raw = raw.strip()
+
+        line = patterns.parse_linux_line(raw)
+
+        fields = None if line is None else _fields(line)
+
+        if fields is None:
             continue
 
-        is_ssh = "Failed password" in line or "Accepted password" in line or "Accepted publickey" in line
-
-        is_sudo = patterns.is_sudo_failure(line)
-
-        if not (is_ssh or is_sudo):
-            continue
-
-        timestamp = patterns.parse_linux_timestamp(line, assume_year=assume_year)
+        timestamp = patterns.parse_linux_timestamp(raw, assume_year=assume_year)
 
         if timestamp is None:
-
-            logger.debug("No parseable timestamp, skipping: %s", line[:100])
+            logger.debug("Impossible timestamp, skipping: %s", raw[:100])
             skipped += 1
             continue
 
-        line_host = patterns.linux_hostname(line) or host
-
-        event = (
-            _ssh_event(line, timestamp, line_host)
-            if is_ssh
-            else _sudo_event(line, timestamp, line_host)
+        events.extend(
+            Event.create(
+                timestamp=timestamp,
+                platform=PLATFORM_LINUX,
+                category=CATEGORY_AUTHENTICATION,
+                raw=raw,
+                host=line.host,
+                repeat=number,
+                **fields,
+            )
+            for number in range(1, line.times + 1)
         )
-
-        if event is not None:
-            events.append(event)
 
     if skipped:
         logger.warning(
-            "%d authentication line(s) had no parseable timestamp and "
+            "%d authentication line(s) had an impossible timestamp and "
             "were skipped",
             skipped,
         )
 
     return events
-
-
-def count_sudo_commands(text: str) -> int:
-    """
-    Number of successful sudo command invocations in *text*.
-
-    Not modelled as an Event — see the module docstring. This exists so
-    the eventual detector can still report the same informational count
-    v1.0 did, without the schema pretending a command execution has a
-    success/failure outcome.
-    """
-
-    if not text:
-        return 0
-
-    return sum(
-        1
-        for line in text.splitlines()
-        if patterns.is_sudo_command(line.strip())
-    )

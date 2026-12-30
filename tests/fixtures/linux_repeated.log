@@ -1,0 +1,2 @@
+2026-11-04T13:00:01.000101+00:00 soc-server sshd[3000]: Failed password for root from 198.51.100.20 port 40100 ssh2
+2026-11-04T13:00:09.000102+00:00 soc-server sshd[3000]: message repeated 4 times: [ Failed password for root from 198.51.100.20 port 40100 ssh2]

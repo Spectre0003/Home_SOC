@@ -10,6 +10,7 @@ from pathlib import Path
 import yaml
 
 from homesoc.cli import main
+from homesoc.common.log import reset_logging
 from homesoc.db import alerts as alert_store
 from homesoc.db import migrate, open_database
 from homesoc.db.connection import connect
@@ -161,6 +162,8 @@ class RunTests(PipelineTestCase):
                     }
                 )
             )
+
+            self.addCleanup(reset_logging)
 
             with self.assertLogs("homesoc", "ERROR") as logs:
                 self.assertEqual(main(["-c", str(path), "analyze"]), 1)

@@ -20,12 +20,11 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 import yaml
 
+from homesoc.common.patterns import SCOPE_PRIVATE, SCOPE_PUBLIC
 from homesoc.common.severity import Severity
 from homesoc.parse import event as vocabulary
 from homesoc.rules.model import (
     FIELDS,
-    SCOPE_PRIVATE,
-    SCOPE_PUBLIC,
     TYPE_SEQUENCE,
     TYPE_THRESHOLD,
     Condition,

@@ -155,6 +155,7 @@ class Event:
         logon_type: Optional[int] = None,
         status: Optional[str] = None,
         sub_status: Optional[str] = None,
+        repeat: int = 1,
     ) -> "Event":
         """
         Build a new event from parsed fields.
@@ -173,6 +174,12 @@ class Event:
         capturing now even though nothing reads it until later.
         """
 
+        # One raw entry can stand for several events: rsyslog's "message
+        # repeated 3 times". *repeat* numbers them. The first keeps the
+        # plain hash; the newline cannot occur in a real entry.
+
+        identity = raw if repeat == 1 else f"{raw.strip()}\n{repeat}"
+
         if timestamp.tzinfo is None:
             raise ValueError(
                 "Event.create() requires a timezone-aware timestamp; "
@@ -181,7 +188,7 @@ class Event:
             )
 
         return cls(
-            event_id=compute_event_id(raw),
+            event_id=compute_event_id(identity),
             timestamp=timestamp.astimezone(timezone.utc),
             platform=platform,
             event=EventInfo(category=category, action=action, outcome=outcome),

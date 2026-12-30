@@ -191,11 +191,11 @@ def _sudo_commands(text: str, collected_at: datetime) -> List[Observation]:
 
     limit = collected_at + timedelta(days=1)
 
-    for line in text.splitlines():
+    for line in text.split("\n"):
 
         line = line.strip()
 
-        if not patterns.is_sudo_command(line):
+        if not linux_parser.is_sudo_command(line):
             continue
 
         stamp = patterns.parse_linux_timestamp(
@@ -228,7 +228,7 @@ def _privileged_logons(text: str, collected_at: datetime) -> List[Observation]:
 
     found: List[Observation] = []
 
-    for line in text.splitlines():
+    for line in text.split("\n"):
 
         line = line.strip()
 

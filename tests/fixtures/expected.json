@@ -1,0 +1,123 @@
+[
+  {
+    "rule_id": "correlated-failures-then-success",
+    "severity": "CRITICAL",
+    "entity_key": "admin@198.51.100.20",
+    "event_count": 6,
+    "window_start": "2026-11-04T13:00:03.120934Z",
+    "last_event_at": "2026-11-04T13:00:16.146689Z",
+    "message": "Authentication attack pattern detected: 6 failed login attempts followed by a successful login for account admin from 198.51.100.20.",
+    "status": "open",
+    "action_target": "198.51.100.20"
+  },
+  {
+    "rule_id": "linux-brute-force-source",
+    "severity": "HIGH",
+    "entity_key": "198.51.100.20",
+    "event_count": 6,
+    "window_start": "2026-11-04T13:00:03.120934Z",
+    "last_event_at": "2026-11-04T13:00:13.146689Z",
+    "message": "Brute-force activity detected from 198.51.100.20 (6 failed login attempts).",
+    "status": "open",
+    "action_target": null
+  },
+  {
+    "rule_id": "linux-failed-logins",
+    "severity": "MEDIUM",
+    "entity_key": "soc-server",
+    "event_count": 6,
+    "window_start": "2026-11-04T13:00:03.120934Z",
+    "last_event_at": "2026-11-04T13:00:13.146689Z",
+    "message": "Multiple failed login attempts detected (6 attempts).",
+    "status": "open",
+    "action_target": null
+  },
+  {
+    "rule_id": "linux-brute-force-source",
+    "severity": "HIGH",
+    "entity_key": "198.51.100.21",
+    "event_count": 6,
+    "window_start": "2026-11-04T15:20:01.172100Z",
+    "last_event_at": "2026-11-04T15:20:04.372100Z",
+    "message": "Brute-force activity detected from 198.51.100.21 (6 failed login attempts).",
+    "status": "open",
+    "action_target": null
+  },
+  {
+    "rule_id": "linux-failed-logins",
+    "severity": "MEDIUM",
+    "entity_key": "soc-server",
+    "event_count": 6,
+    "window_start": "2026-11-04T15:20:01.172100Z",
+    "last_event_at": "2026-11-04T15:20:04.372100Z",
+    "message": "Multiple failed login attempts detected (6 attempts).",
+    "status": "open",
+    "action_target": null
+  },
+  {
+    "rule_id": "linux-password-spray",
+    "severity": "HIGH",
+    "entity_key": "198.51.100.21",
+    "event_count": 6,
+    "window_start": "2026-11-04T15:20:01.172100Z",
+    "last_event_at": "2026-11-04T15:20:04.372100Z",
+    "message": "Password spraying detected from 198.51.100.21 (6 different Linux accounts tried).",
+    "status": "open",
+    "action_target": null
+  },
+  {
+    "rule_id": "linux-slow-brute-force",
+    "severity": "MEDIUM",
+    "entity_key": "198.51.100.22",
+    "event_count": 12,
+    "window_start": "2026-11-04T16:30:00.000417Z",
+    "last_event_at": "2026-11-05T10:06:55.000417Z",
+    "message": "Slow brute-force activity detected from 198.51.100.22 (12 failed login attempts).",
+    "status": "open",
+    "action_target": null
+  },
+  {
+    "rule_id": "correlated-failures-then-success",
+    "severity": "CRITICAL",
+    "entity_key": "labuser@198.51.100.30",
+    "event_count": 5,
+    "window_start": "2026-11-04T17:00:00.250110Z",
+    "last_event_at": "2026-11-04T17:00:05.250110Z",
+    "message": "Authentication attack pattern detected: 5 failed login attempts followed by a successful login for account labuser from 198.51.100.30.",
+    "status": "open",
+    "action_target": "198.51.100.30"
+  },
+  {
+    "rule_id": "windows-failed-logons",
+    "severity": "MEDIUM",
+    "entity_key": "WIN-LAB",
+    "event_count": 5,
+    "window_start": "2026-11-04T17:00:00.250110Z",
+    "last_event_at": "2026-11-04T17:00:03.050110Z",
+    "message": "Multiple Windows failed login attempts detected (5 attempts).",
+    "status": "open",
+    "action_target": null
+  },
+  {
+    "rule_id": "windows-failed-logons-account",
+    "severity": "MEDIUM",
+    "entity_key": "labuser",
+    "event_count": 5,
+    "window_start": "2026-11-04T17:00:00.250110Z",
+    "last_event_at": "2026-11-04T17:00:03.050110Z",
+    "message": "Repeated failed Windows logins detected for account labuser (5 attempts).",
+    "status": "open",
+    "action_target": null
+  },
+  {
+    "rule_id": "windows-rdp-public-source",
+    "severity": "HIGH",
+    "entity_key": "labuser@8.8.4.4",
+    "event_count": 1,
+    "window_start": "2026-11-04T18:30:00.000500Z",
+    "last_event_at": "2026-11-04T18:30:00.000500Z",
+    "message": "Remote desktop logon to account labuser from public address 8.8.4.4.",
+    "status": "open",
+    "action_target": null
+  }
+]

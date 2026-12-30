@@ -64,7 +64,9 @@ def summarize(config, recent_limit: Optional[int] = None) -> SummaryResult:
 
         for ip, count in by_ip:
 
-            origin = "" if patterns.is_private(ip) else "  (external)"
+            public = patterns.scope_of(ip) == patterns.SCOPE_PUBLIC
+
+            origin = "  (external)" if public else ""
 
             logger.info("  %-16s %d alert(s)%s", ip, count, origin)
 

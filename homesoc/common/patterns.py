@@ -1,132 +1,129 @@
 """
-Shared log patterns and extraction helpers.
+Reading log lines and network addresses.
 
-Every regex in v1.0 lived inline in whichever script needed it, and
-several existed in more than one place — the IPv4 pattern appeared three
-times, and the Windows account extractor was duplicated between
-``analyze_windows_logs.py`` and ``correlate_events.py``. That duplication
-is what allowed the account-extraction bug to be fixed in one file and
-not the other during Phase 14.
-
-Patterns are compiled once at import and exposed through small functions
-that return parsed values rather than match objects, so callers never
-handle a ``None`` match or a group index.
+Part of almost every authentication log line is chosen by whoever is
+trying to log in: the account name, which can be nearly any text. So a
+line is taken apart by its structure (time, host, process, message), and
+messages are matched from their first character to their last. Looking
+for a phrase anywhere in a line would let someone log in as the user
+``Accepted password for root from 192.0.2.1`` and have that reported as
+a successful login.
 """
 
 from __future__ import annotations
 
+import ipaddress
 import re
 from datetime import datetime, timezone
-from typing import Optional
+from typing import NamedTuple, Optional
 
 
 # =============================================
 # NETWORK
 # =============================================
-#
-# v1.0 used r"\b(?:\d{1,3}\.){3}\d{1,3}\b", which matches 999.999.999.999
-# and any four-part run of digits inside a longer token. This version
-# bounds each octet to 0-255.
-# =============================================
 
-_OCTET = r"(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)"
-
-IPV4 = re.compile(rf"\b(?:{_OCTET}\.){{3}}{_OCTET}\b")
+SCOPE_PUBLIC = "public"
+SCOPE_PRIVATE = "private"
 
 
-def is_private(ip: str) -> bool:
-    """
-    Whether *ip* is in RFC1918 space.
-
-    Used from Stage 6 onward for enrichment, and useful now for
-    separating lab traffic from anything unexpected.
-    """
+def _parse_ip(value: Optional[str]):
 
     try:
-        octets = [int(part) for part in ip.split(".")]
+        parsed = ipaddress.ip_address(value or "")
 
-    except (ValueError, AttributeError):
-        return False
+    except ValueError:
+        return None
 
-    if len(octets) != 4:
-        return False
+    # An IPv4 client on a dual-stack socket appears as ::ffff:192.0.2.1.
 
-    if octets[0] == 10:
-        return True
+    return getattr(parsed, "ipv4_mapped", None) or parsed
 
-    if octets[0] == 172 and 16 <= octets[1] <= 31:
-        return True
 
-    if octets[0] == 192 and octets[1] == 168:
-        return True
+def valid_ip(value: Optional[str]) -> Optional[str]:
+    """*value* in its usual form if it is an IPv4 or IPv6 address, or None."""
 
-    return False
+    parsed = _parse_ip(value)
+
+    return None if parsed is None else str(parsed)
+
+
+def scope_of(address: Optional[str]) -> Optional[str]:
+    """
+    Whether an address is reachable over the internet.
+
+    Everything that is not (home networks, loopback, link-local) counts
+    as private. None if there is no address, or it is not one.
+    """
+
+    parsed = _parse_ip(address)
+
+    if parsed is None:
+        return None
+
+    return SCOPE_PUBLIC if parsed.is_global else SCOPE_PRIVATE
 
 
 # =============================================
-# LINUX AUTH LOG
+# LINUX TIMESTAMPS
 # =============================================
+#
+# auth.log starts each line with an RFC3339 time or a traditional syslog
+# one, depending on how rsyslog is configured. v1.0 handled only the
+# first, so correlation silently found nothing on other hosts (roadmap
+# defect D5).
 
-LINUX_FAILED_PASSWORD = re.compile(
-    r"Failed password for (?:invalid user )?(?P<account>\S+)"
-    r"(?:\s+from\s+(?P<ip>\S+))?"
+_TS_RFC3339 = (
+    r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})"
 )
 
-LINUX_ACCEPTED = re.compile(
-    r"Accepted (?P<method>password|publickey) for (?P<account>\S+)"
-    r"(?:\s+from\s+(?P<ip>\S+))?"
-)
+_TS_SYSLOG = r"[A-Z][a-z]{2}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}"
 
-LINUX_INVALID_USER = re.compile(r"Invalid user (?P<account>\S+)")
+LINUX_TS_RFC3339 = re.compile(_TS_RFC3339)
+
+LINUX_TS_SYSLOG = re.compile(_TS_SYSLOG)
+
+_FRACTION = re.compile(r"\.(\d+)")
 
 
-# Timestamps appear in two forms depending on whether auth.log is
-# written by rsyslog in traditional format or by systemd-journald with
-# RFC3339 timestamps. v1.0 handled only the second, so the correlation
-# stage silently produced zero events on any host using the first
-# (roadmap defect D5).
+def _from_iso(text: str) -> Optional[datetime]:
+    """
+    RFC3339 text as a datetime.
 
-LINUX_TS_RFC3339 = re.compile(
-    r"(?P<ts>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?"
-    r"(?:Z|[+-]\d{2}:\d{2}))"
-)
+    Before Python 3.11, fromisoformat accepts neither ``Z`` nor a
+    fraction that isn't exactly three or six digits.
+    """
 
-LINUX_TS_SYSLOG = re.compile(
-    r"^(?P<ts>[A-Z][a-z]{2}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2})"
-)
+    text = text.replace("Z", "+00:00")
+
+    text = _FRACTION.sub(lambda found: f".{found[1][:6]:0<6}", text)
+
+    try:
+        return datetime.fromisoformat(text)
+
+    except ValueError:
+        return None
 
 
 def parse_linux_timestamp(
     line: str, assume_year: Optional[int] = None
 ) -> Optional[datetime]:
     """
-    Timestamp from an auth.log line, as a timezone-aware UTC datetime.
+    Timestamp at the start of an auth.log line, as aware UTC.
 
-    Handles both RFC3339 (``2026-09-07T04:11:02+00:00``) and traditional
-    syslog (``Sep  7 04:11:02``). Traditional syslog carries no year and
-    no timezone: the year is taken from *assume_year* or the current
-    year, and the time is treated as local to this host, which is what
-    rsyslog actually writes.
+    Traditional syslog (``Sep  7 04:11:02``) carries no year and no
+    timezone: the year is taken from *assume_year* or the current year,
+    and the time is treated as local to this host, which is what rsyslog
+    writes.
     """
 
-    if not line:
-        return None
-
-    match = LINUX_TS_RFC3339.search(line)
+    match = LINUX_TS_RFC3339.match(line or "")
 
     if match:
+        parsed = _from_iso(match[0])
 
-        try:
-            parsed = datetime.fromisoformat(
-                match.group("ts").replace("Z", "+00:00")
-            )
+        return None if parsed is None else parsed.astimezone(timezone.utc)
 
-        except ValueError:
-            return None
-
-        return parsed.astimezone(timezone.utc)
-
-    match = LINUX_TS_SYSLOG.search(line)
+    match = LINUX_TS_SYSLOG.match(line or "")
 
     if match:
 
@@ -134,75 +131,67 @@ def parse_linux_timestamp(
 
         try:
             parsed = datetime.strptime(
-                f"{year} {match.group('ts')}", "%Y %b %d %H:%M:%S"
+                f"{year} {match[0]}", "%Y %b %d %H:%M:%S"
             )
 
         except ValueError:
             return None
-
-        # No timezone in the log line; assume this host's local time,
-        # which is what wrote it.
 
         return parsed.astimezone().astimezone(timezone.utc)
 
     return None
 
 
-def linux_hostname(line: str) -> Optional[str]:
-    """
-    Hostname field from a syslog-style auth.log line.
+# =============================================
+# LINUX LINES
+# =============================================
 
-    Both timestamp formats are followed by the same shape:
-    ``<hostname> <process>[pid]: message``. Returns None if the line has
-    no recognisable leading timestamp — a continuation line, or
-    something that is not a syslog line at all.
+_LINE = re.compile(
+    rf"(?:{_TS_RFC3339}|{_TS_SYSLOG})\s+"
+    r"(?P<host>\S+)\s+"
+    r"(?P<process>[^\s:\[]+)(?:\[\d+\])?:\s+"
+    r"(?P<message>.*)"
+)
+
+_REPEATED = re.compile(
+    r"message repeated (?P<times>\d+) times: \[ (?P<message>.*)\]"
+)
+
+# Each repeat becomes an event. No real line comes close to this; it only
+# keeps a damaged or forged one from filling the database.
+
+MAX_REPEATS = 10_000
+
+
+class LinuxLine(NamedTuple):
+    """An auth.log line, taken apart."""
+
+    host: str
+    process: str
+    message: str
+    times: int  # how many times this message was logged
+
+
+def parse_linux_line(line: str) -> Optional[LinuxLine]:
+    """
+    The parts of an auth.log line, or None if it isn't one.
+
+    rsyslog can shorten identical messages in a row to ``message
+    repeated 3 times: [ ... ]``. That is unwrapped here, with the number
+    kept in ``times``.
     """
 
-    if not line:
+    match = _LINE.fullmatch(line.strip())
+
+    if match is None:
         return None
 
-    match = LINUX_TS_RFC3339.search(line) or LINUX_TS_SYSLOG.search(line)
+    message, times = match["message"], 1
 
-    if not match:
-        return None
+    repeated = _REPEATED.fullmatch(message)
 
-    remainder = line[match.end():].lstrip()
+    if repeated:
+        message = repeated["message"]
+        times = max(1, min(int(repeated["times"][:9]), MAX_REPEATS))
 
-    token = remainder.split(None, 1)
-
-    return token[0] if token else None
-
-
-# =============================================
-# SUDO
-# =============================================
-
-SUDO_MARKER = "sudo:"
-SUDO_AUTH_FAILURE = "authentication failure"
-SUDO_COMMAND = "COMMAND="
-
-
-def is_sudo_line(line: str) -> bool:
-    return SUDO_MARKER in line
-
-
-def is_sudo_failure(line: str) -> bool:
-    return is_sudo_line(line) and SUDO_AUTH_FAILURE in line
-
-
-def is_sudo_command(line: str) -> bool:
-    return is_sudo_line(line) and SUDO_COMMAND in line
-
-
-
-# =============================================
-# WINDOWS SECURITY EVENTS
-# =============================================
-#
-# The rendered-text parsing that used to live here (split_windows_events,
-# windows_event_id, windows_account, windows_source_ip,
-# parse_windows_timestamp, and the regexes behind them) is retired as of
-# Stage 2 pass 2e. homesoc.parse.windows reads structured Windows Event
-# XML instead, where TimeCreated is always UTC and TargetUserName means
-# the same thing regardless of event ID — there is nothing left to
-# anchor to or guess at a timezone for. See that module.
+    return LinuxLine(match["host"], match["process"], message, times)

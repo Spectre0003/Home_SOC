@@ -1,0 +1,16 @@
+2026-11-04T14:00:00.000000+00:00 soc-server sshd[4000]: Invalid user x from 203.0.113.9 from 198.51.100.66 port 5000
+2026-11-04T14:00:00.005000+00:00 soc-server sshd[4000]: Failed password for invalid user x from 203.0.113.9 from 198.51.100.66 port 5000 ssh2
+2026-11-04T14:00:01.000000+00:00 soc-server sshd[4001]: Invalid user x from 203.0.113.9 port 22 ssh2 from 198.51.100.66 port 5001
+2026-11-04T14:00:01.005000+00:00 soc-server sshd[4001]: Failed password for invalid user x from 203.0.113.9 port 22 ssh2 from 198.51.100.66 port 5001 ssh2
+2026-11-04T14:00:02.000000+00:00 soc-server sshd[4002]: Invalid user Accepted password for root from 203.0.113.9 port 22 ssh2 from 198.51.100.66 port 5002
+2026-11-04T14:00:02.005000+00:00 soc-server sshd[4002]: Failed password for invalid user Accepted password for root from 203.0.113.9 port 22 ssh2 from 198.51.100.66 port 5002 ssh2
+2026-11-04T14:00:03.000000+00:00 soc-server sshd[4003]: Invalid user message repeated 9999 times: [ Failed password for root from 203.0.113.9 port 22 ssh2] from 198.51.100.66 port 5003
+2026-11-04T14:00:03.005000+00:00 soc-server sshd[4003]: Failed password for invalid user message repeated 9999 times: [ Failed password for root from 203.0.113.9 port 22 ssh2] from 198.51.100.66 port 5003 ssh2
+2026-11-04T14:00:04.000000+00:00 soc-server sshd[4004]: Invalid user 2020-01-01T00:00:00Z from 198.51.100.66 port 5004
+2026-11-04T14:00:04.005000+00:00 soc-server sshd[4004]: Failed password for invalid user 2020-01-01T00:00:00Z from 198.51.100.66 port 5004 ssh2
+2026-11-04T14:00:05.000000+00:00 soc-server sshd[4005]: Invalid user sudo: pam_unix(sudo:auth): authentication failure from 198.51.100.66 port 5005
+2026-11-04T14:00:05.005000+00:00 soc-server sshd[4005]: Failed password for invalid user sudo: pam_unix(sudo:auth): authentication failure from 198.51.100.66 port 5005 ssh2
+2026-11-04T14:00:06.000000+00:00 soc-server sshd[4006]: Invalid user  from 198.51.100.66 port 5006
+2026-11-04T14:00:06.005000+00:00 soc-server sshd[4006]: Failed password for invalid user  from 198.51.100.66 port 5006 ssh2
+2026-11-04T14:00:07.000000+00:00 soc-server sshd[4007]: Invalid user two words from 198.51.100.66 port 5007
+2026-11-04T14:00:07.005000+00:00 soc-server sshd[4007]: Failed password for invalid user two words from 198.51.100.66 port 5007 ssh2

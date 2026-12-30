@@ -21,42 +21,17 @@ belongs in code.
 
 from __future__ import annotations
 
-import ipaddress
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import FrozenSet, Optional, Tuple
 
+from homesoc.common.patterns import scope_of
 from homesoc.common.severity import Severity
 from homesoc.parse.event import Event
 
 
 TYPE_THRESHOLD = "threshold"
 TYPE_SEQUENCE = "sequence"
-
-SCOPE_PUBLIC = "public"
-SCOPE_PRIVATE = "private"
-
-
-def scope_of(address: Optional[str]) -> Optional[str]:
-    """
-    Whether an address is reachable over the internet.
-
-    Everything that is not (home networks, loopback, link-local) counts
-    as private. None if there is no address, or it is not one.
-    """
-
-    try:
-        parsed = ipaddress.ip_address(address or "")
-
-    except ValueError:
-        return None
-
-    # Windows can write an IPv4 address as ::ffff:192.0.2.1.
-
-    parsed = getattr(parsed, "ipv4_mapped", None) or parsed
-
-    return SCOPE_PUBLIC if parsed.is_global else SCOPE_PRIVATE
-
 
 # Rule field name -> how to read it from an Event. A rule may refer to
 # these and nothing else.

@@ -1,0 +1,3 @@
+Nov  4 13:00:01 soc-server sshd[3000]: Failed password for admin from 198.51.100.20 port 40100 ssh2
+Nov 14 13:00:04 soc-server sshd[3001]: Accepted password for admin from 198.51.100.20 port 40101 ssh2
+Nov 31 13:00:04 soc-server sshd[3002]: Failed password for admin from 198.51.100.20 port 40102 ssh2

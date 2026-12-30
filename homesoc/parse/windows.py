@@ -43,6 +43,7 @@ from typing import Dict, List, Optional
 from xml.etree import ElementTree as ET
 
 from homesoc.common.log import get_logger
+from homesoc.common.patterns import valid_ip
 from homesoc.parse.event import (
     ACTION_WINDOWS_LOGON,
     CATEGORY_AUTHENTICATION,
@@ -250,7 +251,7 @@ def parse_event_xml(xml_line: str) -> Optional[Event]:
         outcome=_OUTCOME_BY_EVENT_ID[event_id],
         raw=xml_line,
         user=_clean(fields.get("TargetUserName")),
-        source_ip=_clean(fields.get("IpAddress")),
+        source_ip=valid_ip(_clean(fields.get("IpAddress"))),
         host=host,
         logon_type=_as_int(fields.get("LogonType")),
         status=_clean(fields.get("Status")),
@@ -273,7 +274,10 @@ def parse_windows_security(text: str) -> List[Event]:
 
     events: List[Event] = []
 
-    for line in text.splitlines():
+    # Not splitlines(): that also splits on characters an account name may
+    # contain, such as U+2028, and the event would be lost.
+
+    for line in text.split("\n"):
 
         event = parse_event_xml(line)
 
@@ -297,7 +301,7 @@ def count_privileged_logons(text: str) -> int:
 
     return sum(
         1
-        for line in text.splitlines()
+        for line in text.split("\n")
         if (match := _EVENT_ID_TAG.search(line))
         and match.group(1) == EVENT_SPECIAL_PRIVILEGES
     )

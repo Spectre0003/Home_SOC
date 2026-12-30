@@ -5,10 +5,10 @@ from __future__ import annotations
 import unittest
 from datetime import timedelta
 
+from homesoc.common.patterns import scope_of
 from homesoc.detect import engine
 from homesoc.parse.event import Event
 from homesoc.rules import loader
-from homesoc.rules.model import scope_of
 from test_alerts import T0, event
 from test_rules import RuleTestCase
 

@@ -1,0 +1,35 @@
+2026-11-04T13:00:02.120934+00:00 soc-server sshd[3000]: pam_unix(sshd:auth): authentication failure; logname= uid=0 euid=0 tty=ssh ruser= rhost=198.51.100.20  user=admin
+2026-11-04T13:00:03.120934+00:00 soc-server sshd[3000]: Failed password for admin from 198.51.100.20 port 40100 ssh2
+2026-11-04T13:00:04.122651+00:00 soc-server sshd[3001]: pam_unix(sshd:auth): authentication failure; logname= uid=0 euid=0 tty=ssh ruser= rhost=198.51.100.20  user=admin
+2026-11-04T13:00:05.122651+00:00 soc-server sshd[3001]: Failed password for admin from 198.51.100.20 port 40101 ssh2
+2026-11-04T13:00:06.126085+00:00 soc-server sshd[3002]: pam_unix(sshd:auth): authentication failure; logname= uid=0 euid=0 tty=ssh ruser= rhost=198.51.100.20  user=admin
+2026-11-04T13:00:07.126085+00:00 soc-server sshd[3002]: Failed password for admin from 198.51.100.20 port 40102 ssh2
+2026-11-04T13:00:08.131236+00:00 soc-server sshd[3003]: pam_unix(sshd:auth): authentication failure; logname= uid=0 euid=0 tty=ssh ruser= rhost=198.51.100.20  user=admin
+2026-11-04T13:00:09.131236+00:00 soc-server sshd[3003]: Failed password for admin from 198.51.100.20 port 40103 ssh2
+2026-11-04T13:00:10.138104+00:00 soc-server sshd[3004]: pam_unix(sshd:auth): authentication failure; logname= uid=0 euid=0 tty=ssh ruser= rhost=198.51.100.20  user=admin
+2026-11-04T13:00:11.138104+00:00 soc-server sshd[3004]: Failed password for admin from 198.51.100.20 port 40104 ssh2
+2026-11-04T13:00:12.146689+00:00 soc-server sshd[3005]: pam_unix(sshd:auth): authentication failure; logname= uid=0 euid=0 tty=ssh ruser= rhost=198.51.100.20  user=admin
+2026-11-04T13:00:13.146689+00:00 soc-server sshd[3005]: Failed password for admin from 198.51.100.20 port 40105 ssh2
+2026-11-04T13:00:16.146689+00:00 soc-server sshd[3006]: Accepted password for admin from 198.51.100.20 port 40106 ssh2
+2026-11-04T15:20:01.172100+00:00 soc-server sshd[3100]: Failed password for alice from 198.51.100.21 port 41200 ssh2
+2026-11-04T15:20:01.812100+00:00 soc-server sshd[3101]: Failed password for bob from 198.51.100.21 port 41201 ssh2
+2026-11-04T15:20:02.362100+00:00 soc-server sshd[3102]: Invalid user carol from 198.51.100.21 port 41202
+2026-11-04T15:20:02.452100+00:00 soc-server sshd[3102]: Failed password for invalid user carol from 198.51.100.21 port 41202 ssh2
+2026-11-04T15:20:03.002100+00:00 soc-server sshd[3103]: Invalid user dave from 198.51.100.21 port 41203
+2026-11-04T15:20:03.092100+00:00 soc-server sshd[3103]: Failed password for invalid user dave from 198.51.100.21 port 41203 ssh2
+2026-11-04T15:20:03.642100+00:00 soc-server sshd[3104]: Invalid user erin from 198.51.100.21 port 41204
+2026-11-04T15:20:03.732100+00:00 soc-server sshd[3104]: Failed password for invalid user erin from 198.51.100.21 port 41204 ssh2
+2026-11-04T15:20:04.282100+00:00 soc-server sshd[3105]: Invalid user frank from 198.51.100.21 port 41205
+2026-11-04T15:20:04.372100+00:00 soc-server sshd[3105]: Failed password for invalid user frank from 198.51.100.21 port 41205 ssh2
+2026-11-04T16:30:00.000417+00:00 soc-server sshd[3200]: Failed password for root from 198.51.100.22 port 42300 ssh2
+2026-11-04T18:05:00.000417+00:00 soc-server sshd[3201]: Failed password for root from 198.51.100.22 port 42301 ssh2
+2026-11-04T19:40:13.000417+00:00 soc-server sshd[3202]: Failed password for root from 198.51.100.22 port 42302 ssh2
+2026-11-04T21:15:39.000417+00:00 soc-server sshd[3203]: Failed password for root from 198.51.100.22 port 42303 ssh2
+2026-11-04T22:51:18.000417+00:00 soc-server sshd[3204]: Failed password for root from 198.51.100.22 port 42304 ssh2
+2026-11-05T00:27:10.000417+00:00 soc-server sshd[3205]: Failed password for root from 198.51.100.22 port 42305 ssh2
+2026-11-05T02:03:15.000417+00:00 soc-server sshd[3206]: Failed password for root from 198.51.100.22 port 42306 ssh2
+2026-11-05T03:39:33.000417+00:00 soc-server sshd[3207]: Failed password for root from 198.51.100.22 port 42307 ssh2
+2026-11-05T05:16:04.000417+00:00 soc-server sshd[3208]: Failed password for root from 198.51.100.22 port 42308 ssh2
+2026-11-05T06:52:48.000417+00:00 soc-server sshd[3209]: Failed password for root from 198.51.100.22 port 42309 ssh2
+2026-11-05T08:29:45.000417+00:00 soc-server sshd[3210]: Failed password for root from 198.51.100.22 port 42310 ssh2
+2026-11-05T10:06:55.000417+00:00 soc-server sshd[3211]: Failed password for root from 198.51.100.22 port 42311 ssh2
