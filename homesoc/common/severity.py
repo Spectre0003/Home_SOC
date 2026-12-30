@@ -3,7 +3,7 @@ Severity levels.
 
 Until v1.3 this module also worked out an alert's severity, platform and
 reason by searching its message text. Alerts now carry those as fields,
-set by the rule that raised them (:mod:`homesoc.detect.rules`), so
+set by the rule that raised them (:mod:`homesoc.rules`), so
 rewording a message can no longer change its severity.
 """
 

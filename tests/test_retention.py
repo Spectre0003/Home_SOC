@@ -10,9 +10,6 @@ from homesoc import retention
 from homesoc.db import alerts as alert_store
 from homesoc.db import incidents as incident_store
 from homesoc.db import open_database
-from homesoc.detect import correlate
-from homesoc.detect import linux as linux_detector
-from homesoc.detect import windows as windows_detector
 from homesoc.report import incidents
 from homesoc.respond import actions
 from test_alerts import at
@@ -38,9 +35,9 @@ class RetentionTests(PipelineTestCase):
 
     def run_all(self):
 
-        linux_detector.analyze(self.config)
-        windows_detector.analyze(self.config)
-        correlate.correlate(self.config)
+        self.detect("linux")
+        self.detect("windows")
+        self.detect("any")
         incidents.generate(self.config)
         actions.respond(self.config)
 

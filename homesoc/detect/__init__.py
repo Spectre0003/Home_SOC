@@ -1,1 +1,1 @@
-"""Detection and correlation stages."""
+"""Detection: running the rules in homesoc.rules over stored events."""

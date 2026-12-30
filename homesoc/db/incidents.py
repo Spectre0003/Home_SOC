@@ -14,7 +14,7 @@ from homesoc.db import timefmt
 
 
 _INCIDENTS = (
-    "SELECT i.id, i.status, i.created_at, a.rule_id, a.severity, a.platform, "
+    "SELECT i.id, i.status, i.created_at, a.title, a.severity, a.platform, "
     "a.user_name, a.source_ip, a.event_count, a.message, a.window_start, "
     "a.last_event_at FROM incidents i JOIN alerts a ON a.id = i.alert_id "
 )

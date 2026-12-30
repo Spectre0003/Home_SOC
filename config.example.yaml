@@ -95,33 +95,26 @@ collection:
 
 
 # ---------------------------------------------
-# DETECTION THRESHOLDS
+# DETECTION RULES
 # ---------------------------------------------
-# These replace the hardcoded 5 / 5 / 5 / 3 in the v1.0 analyzers.
-# They become per-rule settings in Stage 4; until then they are global.
+# What is detected, and at what threshold, is in the rule files:
+# `homesoc rules list` shows them, homesoc/rules/definitions/ has them.
 
-detection:
+rules:
 
-  # Failed logins further apart than this count as separate bursts. Each
-  # threshold below applies within one burst, and one burst is one alert.
-  burst_gap_minutes: 60
+  # A folder with rules of your own, used as well as the built-in ones.
+  directory: null
 
-  linux:
-    failed_login_threshold: 5
-    bruteforce_per_ip_threshold: 5
-
-  windows:
-    failed_login_threshold: 5
-    failed_per_account_threshold: 3
-
-
-# ---------------------------------------------
-# CORRELATION
-# ---------------------------------------------
-
-correlation:
-  window_minutes: 5
-  min_failures: 3
+  # Adjust a rule for your environment without editing its file. You can
+  # set enabled, severity, threshold, and gap (or within, for a sequence
+  # rule). For example:
+  #
+  #   overrides:
+  #     linux-failed-logins:
+  #       threshold: 10
+  #     linux-sudo-failure:
+  #       enabled: false
+  overrides: {}
 
 
 # ---------------------------------------------

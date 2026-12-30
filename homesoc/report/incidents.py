@@ -14,7 +14,6 @@ from typing import List, NamedTuple
 from homesoc.common.log import get_logger
 from homesoc.db import incidents as incident_store
 from homesoc.db import open_database, transaction
-from homesoc.detect.rules import reason_for
 
 logger = get_logger(__name__)
 
@@ -45,7 +44,7 @@ def generate(config) -> IncidentResult:
                 "  [%s] %s - %s",
                 row["severity"],
                 incident_store.incident_ref(row["id"]),
-                reason_for(row["rule_id"]),
+                row["title"],
             )
 
     else:

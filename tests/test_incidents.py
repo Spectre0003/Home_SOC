@@ -8,8 +8,6 @@ from contextlib import closing
 
 from homesoc.db import incidents as incident_store
 from homesoc.db import open_database
-from homesoc.detect import correlate, rules
-from homesoc.detect import linux as linux_detector
 from homesoc.report import dashboard, incidents, summary
 from homesoc.respond import actions
 from test_alerts import at
@@ -22,8 +20,8 @@ class ReportTestCase(PipelineTestCase):
 
         self.write(name, at(10, count) + [accepted(50)])
 
-        linux_detector.analyze(self.config)
-        correlate.correlate(self.config)
+        self.detect("linux")
+        self.detect("any")
 
 
 class IncidentTests(ReportTestCase):
@@ -70,7 +68,7 @@ class ResponseTests(ReportTestCase):
             "auth_2026-11-04_12-00-00.log",
             [failed(n, ip="somehost") for n in range(3)] + [accepted(9, ip="somehost")],
         )
-        correlate.correlate(self.config)
+        self.detect("any")
         incidents.generate(self.config)
 
         result = actions.respond(self.config)
@@ -113,7 +111,7 @@ class ReportTests(ReportTestCase):
             [failed(n, user="<script>") for n in range(3)]
             + [accepted(9, user="<script>")],
         )
-        correlate.correlate(self.config)
+        self.detect("any")
         incidents.generate(self.config)
         dashboard.generate(self.config)
 
@@ -128,10 +126,6 @@ class ReportTests(ReportTestCase):
         self.assertEqual(incidents.generate(self.config), ([], 0))
         self.assertEqual(actions.respond(self.config), ([], 0, 0))
         self.assertEqual(dashboard.generate(self.config)[:4], (0, 0, 0, 0))
-
-    def test_unknown_rule_still_has_a_reason(self):
-
-        self.assertEqual(rules.reason_for("retired-rule"), "retired-rule")
 
 
 if __name__ == "__main__":

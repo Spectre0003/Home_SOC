@@ -19,7 +19,6 @@ from homesoc.common.log import get_logger
 from homesoc.db import alerts as alert_store
 from homesoc.db import incidents as incident_store
 from homesoc.db import open_database, timefmt
-from homesoc.detect.rules import reason_for
 
 logger = get_logger(__name__)
 
@@ -78,7 +77,7 @@ def build_incident_rows(incidents: List[sqlite3.Row]) -> str:
         f"<td>{when(row['last_event_at'])}</td>"
         f"<td><span class='badge {severity_class(row['severity'])}'>"
         f"{cell(row['severity'])}</span></td>"
-        f"<td>{cell(reason_for(row['rule_id']))}</td>"
+        f"<td>{cell(row['title'])}</td>"
         f"<td>{row['event_count']}</td>"
         f"<td>{cell(row['source_ip'])}</td>"
         f"<td>{cell(row['user_name'])}</td>"

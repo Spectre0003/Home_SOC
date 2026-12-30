@@ -21,7 +21,6 @@ from __future__ import annotations
 
 import copy
 import os
-from datetime import timedelta
 from pathlib import Path
 from typing import Any, Optional
 
@@ -41,10 +40,8 @@ class ConfigError(Exception):
 # DEFAULTS
 # =============================================
 #
-# These reproduce the v1.0 behaviour exactly, so a run with no config
-# file present behaves the way the original scripts did — except that
-# the paths are now relative to the invoking user's home directory
-# rather than to /home/socadmin.
+# A run with no config file uses exactly these. What to detect, and the
+# thresholds, are not here but in the rule files (homesoc/rules).
 # =============================================
 
 DEFAULTS: dict = {
@@ -93,22 +90,12 @@ DEFAULTS: dict = {
             "max_events": 500,
         },
     },
-    "detection": {
-        # Failures further apart than this belong to separate bursts.
-        # Thresholds below apply within one burst.
-        "burst_gap_minutes": 60,
-        "linux": {
-            "failed_login_threshold": 5,
-            "bruteforce_per_ip_threshold": 5,
-        },
-        "windows": {
-            "failed_login_threshold": 5,
-            "failed_per_account_threshold": 3,
-        },
-    },
-    "correlation": {
-        "window_minutes": 5,
-        "min_failures": 3,
+    "rules": {
+        # A folder of your own rule files, used alongside the built-in
+        # ones.
+        "directory": None,
+        # Changes to individual rules, by rule ID.
+        "overrides": {},
     },
     "response": {
         "severities": ["CRITICAL"],
@@ -194,12 +181,115 @@ def _collect_unknown_keys(
             unknown.append(dotted)
             continue
 
+        # Rule IDs, not setting names; the rule loader checks them.
+
+        if dotted == "rules.overrides":
+            continue
+
         if isinstance(value, dict) and isinstance(defaults[key], dict):
             unknown.extend(
                 _collect_unknown_keys(defaults[key], value, f"{dotted}.")
             )
 
     return unknown
+
+
+# Settings up to v1.3 that are now part of a rule:
+# old key -> (v1.3 default, setting, unit, rules)
+
+_BURST_RULES = (
+    "linux-failed-logins",
+    "linux-brute-force-source",
+    "linux-sudo-failure",
+    "windows-failed-logons",
+    "windows-failed-logons-account",
+)
+
+_SEQUENCE_RULES = ("correlated-failures-then-success",)
+
+_MOVED = {
+    "detection.burst_gap_minutes": (60, "gap", "m", _BURST_RULES),
+    "detection.linux.failed_login_threshold": (
+        5, "threshold", "", _BURST_RULES[0:1]
+    ),
+    "detection.linux.bruteforce_per_ip_threshold": (
+        5, "threshold", "", _BURST_RULES[1:2]
+    ),
+    "detection.windows.failed_login_threshold": (
+        5, "threshold", "", _BURST_RULES[3:4]
+    ),
+    "detection.windows.failed_per_account_threshold": (
+        3, "threshold", "", _BURST_RULES[4:5]
+    ),
+    "correlation.window_minutes": (5, "within", "m", _SEQUENCE_RULES),
+    "correlation.min_failures": (3, "threshold", "", _SEQUENCE_RULES),
+}
+
+
+def _move_old_settings(user: dict) -> list:
+    """
+    Turn v1.3 detection settings in *user* into rule overrides.
+
+    A threshold someone chose must not go back to the default because
+    the setting has a new home. Values still at the old default need no
+    override. Returns messages for the user.
+    """
+
+    notices = []
+
+    for dotted, (default, setting, unit, rule_ids) in _MOVED.items():
+
+        *parents, last = dotted.split(".")
+
+        node = user
+
+        for part in parents:
+            node = node.get(part) if isinstance(node, dict) else None
+
+        if not isinstance(node, dict) or last not in node:
+            continue
+
+        value = node.pop(last)
+
+        if value == default:
+            continue
+
+        rules = user.get("rules") or {}
+        overrides = rules.get("overrides") or {}
+
+        for rule_id in rule_ids:
+
+            chosen = overrides.setdefault(rule_id, {})
+            chosen.setdefault(setting, f"{value}{unit}" if unit else value)
+
+            notices.append(
+                f"{dotted} is now rules.overrides.{rule_id}.{setting}; "
+                f"using {chosen[setting]}"
+            )
+
+        user["rules"] = {**rules, "overrides": overrides}
+
+    # Whatever is left in these sections was never a setting, and is
+    # reported as unknown. Empty ones were just the old example file.
+
+    for section in ("detection", "correlation"):
+
+        if section not in user:
+            continue
+
+        if isinstance(user[section], dict):
+            for name in ("linux", "windows"):
+                if user[section].get(name) == {}:
+                    del user[section][name]
+
+        if not user[section]:
+            del user[section]
+            notices.append(
+                f"the '{section}' section is no longer used and can be "
+                "deleted; thresholds are now in the rules"
+            )
+
+    return notices
 
 
 def _default_search_paths() -> list:
@@ -229,7 +319,7 @@ class Config:
 
     Access nested values with dotted keys:
 
-        config.get("detection.linux.failed_login_threshold")
+        config.get("retention.events_days")
 
     Paths and typed values are exposed as properties, so callers never
     build paths by string concatenation.
@@ -245,10 +335,12 @@ class Config:
         data: dict,
         source: Optional[Path] = None,
         unknown_keys: Optional[list] = None,
+        notices: Optional[list] = None,
     ):
         self._data = data
         self.source = source
         self.unknown_keys = unknown_keys or []
+        self.notices = notices or []
 
         self._paths = self._resolve_paths(data["paths"])
 
@@ -295,7 +387,10 @@ class Config:
                     f"{candidate} must contain a YAML mapping at the top level"
                 )
 
+            notices = _move_old_settings(user_data)
+
             return cls(
+                notices=notices,
                 data=_deep_merge(DEFAULTS, user_data),
                 source=candidate,
                 unknown_keys=_collect_unknown_keys(DEFAULTS, user_data),
@@ -366,13 +461,6 @@ class Config:
     def _validate(self) -> None:
 
         positive_ints = [
-            "detection.linux.failed_login_threshold",
-            "detection.linux.bruteforce_per_ip_threshold",
-            "detection.windows.failed_login_threshold",
-            "detection.windows.failed_per_account_threshold",
-            "detection.burst_gap_minutes",
-            "correlation.window_minutes",
-            "correlation.min_failures",
             "collection.windows.max_events",
             "collection.windows.winrm_port",
             "collection.windows.timeout_seconds",
@@ -392,6 +480,18 @@ class Config:
 
             if value < 1:
                 raise ConfigError(f"{key} must be at least 1, got {value}")
+
+        directory = self.get("rules.directory")
+
+        if directory is not None and not isinstance(directory, str):
+            raise ConfigError(
+                f"rules.directory must be a path or null, got {directory!r}"
+            )
+
+        if not isinstance(self.get("rules.overrides"), dict):
+            raise ConfigError(
+                "rules.overrides must be a set of rule IDs, or {} for none"
+            )
 
         severities = self.get("response.severities")
 
@@ -517,6 +617,14 @@ class Config:
         return self.log_dir / self.get("logging.filename")
 
     @property
+    def rules_directory(self) -> Optional[Path]:
+        """Folder of the user's own rules, if configured."""
+
+        value = self.get("rules.directory")
+
+        return Path(value).expanduser() if value else None
+
+    @property
     def linux_auth_log(self) -> Path:
         return Path(
             self.get("collection.linux.auth_log")
@@ -555,14 +663,6 @@ class Config:
     # -----------------------------------------
     # Typed values
     # -----------------------------------------
-
-    @property
-    def burst_gap(self) -> timedelta:
-        return timedelta(minutes=self.get("detection.burst_gap_minutes"))
-
-    @property
-    def correlation_window(self) -> timedelta:
-        return timedelta(minutes=self.get("correlation.window_minutes"))
 
     @property
     def response_severities(self) -> set:
@@ -613,7 +713,6 @@ if __name__ == "__main__":
     print(f"    linux auth log:    {config.linux_auth_log}")
 
     print("\n[+] Typed values:")
-    print(f"    correlation window: {config.correlation_window}")
     print(f"    response severities:{sorted(config.response_severities)}")
 
     print("\n[+] Merged configuration:")

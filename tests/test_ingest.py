@@ -17,9 +17,7 @@ from homesoc.collect import windows as windows_collector
 from homesoc.common.config import DEFAULTS, Config, _deep_merge
 from homesoc.db import events as event_store
 from homesoc.db import open_database, state
-from homesoc.detect import correlate
-from homesoc.detect import linux as linux_detector
-from homesoc.detect import windows as windows_detector
+from homesoc.detect import engine
 
 
 NS = "http://schemas.microsoft.com/win/2004/08/events/event"
@@ -87,6 +85,10 @@ class PipelineTestCase(unittest.TestCase):
 
         with closing(open_database(self.config)) as conn:
             return ingest.ingest(self.config, conn)
+
+    def detect(self, platform=None):
+
+        return engine.run(self.config, platform)
 
     def events(self, **filters):
 
@@ -218,22 +220,20 @@ class DetectorTests(PipelineTestCase):
         self.write("auth_2026-11-04_12-00-00.log", lines)
         self.write("auth_2026-11-04_13-00-00.log", lines)
 
-        result = linux_detector.analyze(self.config)
+        result = self.detect("linux")
 
-        self.assertEqual(result.failed_logins, 5)
-        self.assertEqual(result.sudo_commands, 1)
-        self.assertEqual(result.files_read, 2)
-        self.assertEqual(len(result.alerts), 2)
+        self.assertEqual(len(result.new), 2)
+        self.assertEqual(len(self.events()), 5)
 
     def test_windows_failures_split_across_pulls_are_added_up(self):
 
         self.write("windows_2026-11-04_12-00-00.log", [win(1), win(2, minute=1)])
         self.write("windows_2026-11-04_13-00-00.log", [win(3, minute=2)])
 
-        result = windows_detector.analyze(self.config)
+        result = self.detect("windows")
 
-        self.assertEqual(result.failed_by_account["bob"], 3)
-        self.assertEqual(len(result.alerts), 1)
+        self.assertEqual(len(result.new), 1)
+        self.assertIn("bob (3 attempts)", result.new[0])
 
     def test_correlation_fires_once(self):
 
@@ -242,17 +242,17 @@ class DetectorTests(PipelineTestCase):
             [failed(1), failed(2), failed(3), accepted(9)],
         )
 
-        self.assertEqual(len(correlate.correlate(self.config).alerts), 1)
+        self.assertEqual(len(self.detect("any").new), 1)
 
-        again = correlate.correlate(self.config)
+        again = self.detect("any")
 
-        self.assertEqual((again.alerts, again.suppressed), ([], 1))
+        self.assertEqual((again.new, again.unchanged), ([], 1))
 
     def test_no_data_at_all(self):
 
-        self.assertEqual(linux_detector.analyze(self.config).alerts, [])
-        self.assertEqual(windows_detector.analyze(self.config).alerts, [])
-        self.assertEqual(correlate.correlate(self.config).alerts, [])
+        self.assertEqual(self.detect("linux").new, [])
+        self.assertEqual(self.detect("windows").new, [])
+        self.assertEqual(self.detect("any").new, [])
 
 
 class WatermarkTests(PipelineTestCase):

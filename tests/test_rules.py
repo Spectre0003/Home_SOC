@@ -9,8 +9,7 @@ from pathlib import Path
 
 import yaml
 
-from homesoc.common.config import DEFAULTS
-from homesoc.detect import rules as python_rules
+from homesoc.common.config import Config
 from homesoc.parse.event import Event
 from homesoc.rules import loader
 from homesoc.rules.loader import RuleError, parse_rule
@@ -81,50 +80,116 @@ class RuleTestCase(unittest.TestCase):
 
 class BuiltinRuleTests(RuleTestCase):
 
-    def test_same_rules_as_the_python_detectors(self):
-        """Until 4b switches over, the two definitions must not drift."""
+    def test_shipped_rules_are_valid(self):
 
-        rules = {rule.rule_id: rule for rule in loader.load_builtin()}
+        rules = loader.load_files(loader.rule_files(loader.BUILTIN_DIR))
 
-        self.assertEqual(
-            set(rules), {rule.rule_id for rule in python_rules.ALL_RULES}
+        self.assertGreaterEqual(len(rules), 6)
+
+        for rule in rules:
+            self.assertTrue(rule.false_positives, rule.rule_id)
+
+
+class ConfigTests(RuleTestCase):
+
+    def config(self, text):
+
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+
+        self.tmp = Path(tmp.name)
+
+        path = self.tmp / "config.yaml"
+        path.write_text(text.replace("TMP", tmp.name))
+
+        return Config.load(path)
+
+    def rule(self, config, rule_id="linux-failed-logins"):
+
+        return {rule.rule_id: rule for rule in loader.load(config)}[rule_id]
+
+    def overriding(self, rule_id, **settings):
+
+        return self.config(
+            yaml.safe_dump({"rules": {"overrides": {rule_id: settings}}})
         )
 
-        for old in python_rules.ALL_RULES:
+    def test_override(self):
 
-            new = rules[old.rule_id]
-
-            self.assertEqual(new.severity, old.severity)
-            self.assertEqual(new.technique, old.technique)
-            self.assertEqual(new.title, old.reason)
-
-        linux = DEFAULTS["detection"]["linux"]
-        windows = DEFAULTS["detection"]["windows"]
-
-        expected = {
-            "linux-failed-logins": linux["failed_login_threshold"],
-            "linux-brute-force-source": linux["bruteforce_per_ip_threshold"],
-            "linux-sudo-failure": 1,
-            "windows-failed-logons": windows["failed_login_threshold"],
-            "windows-failed-logons-account": windows[
-                "failed_per_account_threshold"
-            ],
-            "correlated-failures-then-success": DEFAULTS["correlation"][
-                "min_failures"
-            ],
-        }
-
-        self.assertEqual(
-            {rule_id: rule.threshold for rule_id, rule in rules.items()},
-            expected,
+        rule = self.rule(
+            self.overriding(
+                "linux-failed-logins", threshold=9, gap="2h", severity="low"
+            )
         )
 
-        gap = timedelta(minutes=DEFAULTS["detection"]["burst_gap_minutes"])
-        window = timedelta(minutes=DEFAULTS["correlation"]["window_minutes"])
+        self.assertEqual((rule.threshold, rule.gap), (9, timedelta(hours=2)))
+        self.assertEqual(rule.severity.name, "LOW")
 
-        self.assertEqual(
-            {rule.gap or rule.within for rule in rules.values()}, {gap, window}
+        name = "correlated-failures-then-success"
+        rule = self.rule(self.overriding(name, threshold=4, within="10m"), name)
+
+        self.assertEqual((rule.threshold, rule.within), (4, timedelta(minutes=10)))
+
+        rule = self.rule(self.overriding("linux-sudo-failure", enabled=False), "linux-sudo-failure")
+        self.assertFalse(rule.enabled)
+
+    def test_bad_overrides(self):
+
+        for rule_id, settings, expected in (
+            ("linux-failed-login", {"threshold": 9}, "did you mean 'linux-failed-logins'?"),
+            ("linux-failed-logins", {"match": {}}, "cannot be overridden"),
+            ("linux-failed-logins", {"within": "5m"}, "cannot be overridden"),
+            ("linux-failed-logins", {"threshold": 0}, "rules.overrides): threshold"),
+        ):
+            with self.subTest(settings), self.assertRaises(RuleError) as caught:
+                loader.load(self.overriding(rule_id, **settings))
+
+            self.assertIn(expected, str(caught.exception))
+            self.assertEqual(len(caught.exception.problems), 1)
+
+    def test_own_rules_are_added(self):
+
+        config = self.config("rules:\n  directory: TMP/mine\n")
+
+        with self.assertRaisesRegex(RuleError, "no such folder"):
+            loader.load(config)
+
+        (self.tmp / "mine").mkdir()
+        (self.tmp / "mine" / "a-rule.yml").write_text(yaml.safe_dump(THRESHOLD))
+
+        self.assertEqual(self.rule(config, "a-rule").threshold, 5)
+        self.assertEqual(self.rule(config).threshold, 5)
+
+    def test_v13_settings_someone_changed_are_kept(self):
+
+        config = self.config(
+            "detection:\n  burst_gap_minutes: 30\n  linux:\n"
+            "    failed_login_threshold: 8\n    bruteforce_per_ip_threshold: 5\n"
+            "correlation:\n  window_minutes: 7\n  min_failures: 3\n"
         )
+
+        rule = self.rule(config)
+        self.assertEqual((rule.threshold, rule.gap), (8, timedelta(minutes=30)))
+
+        rule = self.rule(config, "linux-brute-force-source")
+        self.assertEqual((rule.threshold, rule.gap), (5, timedelta(minutes=30)))
+
+        rule = self.rule(config, "correlated-failures-then-success")
+        self.assertEqual((rule.threshold, rule.within), (3, timedelta(minutes=7)))
+
+        self.assertEqual(config.unknown_keys, [])
+
+    def test_v13_defaults_become_nothing(self):
+
+        config = self.config(
+            "detection:\n  burst_gap_minutes: 60\n  linux:\n"
+            "    failed_login_threshold: 5\n    typo: 1\n"
+            "correlation:\n  window_minutes: 5\n"
+        )
+
+        self.assertEqual(config.get("rules.overrides"), {})
+        self.assertEqual(config.unknown_keys, ["detection"])
+        self.assertEqual(len(config.notices), 1)
 
 
 class ValidRuleTests(RuleTestCase):

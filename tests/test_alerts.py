@@ -9,10 +9,9 @@ from datetime import datetime, timedelta, timezone
 
 from homesoc.db import alerts as alert_store
 from homesoc.db import open_database
-from homesoc.detect import alerting, correlate, rules
-from homesoc.detect import linux as linux_detector
-from homesoc.detect import windows as windows_detector
+from homesoc.detect import engine
 from homesoc.parse.event import Event
+from homesoc.rules import loader
 from test_ingest import PipelineTestCase, accepted, failed, win
 
 
@@ -61,18 +60,18 @@ class RepeatedRunTests(AlertTestCase):
 
         self.write("auth_2026-11-04_12-00-00.log", at(10, 5))
 
-        self.assertEqual(len(linux_detector.analyze(self.config).alerts), 2)
-        self.assertEqual(linux_detector.analyze(self.config).alerts, [])
+        self.assertEqual(len(self.detect("linux").new), 2)
+        self.assertEqual(self.detect("linux").new, [])
 
         self.assertEqual(len(self.stored()), 2)
 
     def test_growing_burst_updates_its_alert(self):
 
         self.write("auth_2026-11-04_12-00-00.log", at(10, 5))
-        linux_detector.analyze(self.config)
+        self.detect("linux")
 
         self.write("auth_2026-11-04_13-00-00.log", at(10, 9))
-        self.assertEqual(linux_detector.analyze(self.config).alerts, [])
+        self.assertEqual(self.detect("linux").new, [])
 
         self.assertEqual({row["event_count"] for row in self.stored()}, {9})
         self.assertTrue(any("(9 failed" in r["message"] for r in self.stored()))
@@ -81,7 +80,7 @@ class RepeatedRunTests(AlertTestCase):
 
         self.write("auth_2026-11-04_18-00-00.log", at(10, 5) + at(14, 6))
 
-        linux_detector.analyze(self.config)
+        self.detect("linux")
 
         self.assertEqual(
             sorted(row["event_count"] for row in self.stored()), [5, 5, 6, 6]
@@ -91,15 +90,15 @@ class RepeatedRunTests(AlertTestCase):
 
         self.write("auth_2026-11-04_18-00-00.log", at(10, 3) + at(14, 3))
 
-        self.assertEqual(linux_detector.analyze(self.config).alerts, [])
+        self.assertEqual(self.detect("linux").new, [])
 
     def test_late_events_extend_the_alert_backwards(self):
 
         self.write("auth_2026-11-04_12-00-00.log", at(10, 5, first=20))
-        linux_detector.analyze(self.config)
+        self.detect("linux")
 
         self.write("auth_2026-11-04_13-00-00.log", at(10, 25))
-        self.assertEqual(linux_detector.analyze(self.config).alerts, [])
+        self.assertEqual(self.detect("linux").new, [])
 
         self.assertEqual(len(self.stored()), 2)
         self.assertTrue(
@@ -109,12 +108,12 @@ class RepeatedRunTests(AlertTestCase):
     def test_pruned_events_do_not_shrink_an_alert(self):
 
         self.write("auth_2026-11-04_12-00-00.log", at(10, 9))
-        linux_detector.analyze(self.config)
+        self.detect("linux")
 
         with closing(open_database(self.config)) as conn:
             conn.execute("DELETE FROM events WHERE timestamp < '2026-11-04T10:00:03'")
 
-        self.assertEqual(linux_detector.analyze(self.config).alerts, [])
+        self.assertEqual(self.detect("linux").new, [])
         self.assertEqual({row["event_count"] for row in self.stored()}, {9})
 
     def test_windows_alert_fields(self):
@@ -122,7 +121,7 @@ class RepeatedRunTests(AlertTestCase):
         self.write(
             "windows_2026-11-04_12-00-00.log", [win(n, minute=n) for n in range(3)]
         )
-        windows_detector.analyze(self.config)
+        self.detect("windows")
 
         (row,) = self.stored()
 
@@ -139,13 +138,13 @@ class RuleTests(AlertTestCase):
             "windows_2026-11-04_12-00-00.log", [win(n, minute=n) for n in range(5)]
         )
 
-        linux_detector.analyze(self.config)
-        windows_detector.analyze(self.config)
-        correlate.correlate(self.config)
+        self.detect("linux")
+        self.detect("windows")
+        self.detect("any")
 
         self.assertEqual(
             {row["rule_id"] for row in self.stored()},
-            {rule.rule_id for rule in rules.ALL_RULES},
+            {rule.rule_id for rule in loader.load(self.config)},
         )
 
 
@@ -168,21 +167,36 @@ class CorrelationTests(AlertTestCase):
             key=lambda e: e.timestamp,
         )
 
-        failures = [e for e in events if e.is_failure]
-        successes = [e for e in events if e.is_success]
-        window = timedelta(minutes=5)
+        (rule,) = [r for r in loader.load(self.config) if r.type == "sequence"]
+
+        def related(success, failure):
+            """The v1.3 matching rule, written out independently."""
+
+            return (
+                timedelta(0)
+                < success.timestamp - failure.timestamp
+                <= timedelta(minutes=5)
+                and (
+                    None in (success.source.ip, failure.source.ip)
+                    or success.source.ip == failure.source.ip
+                )
+                and (
+                    None in (success.user.name, failure.user.name)
+                    or success.user.name == failure.user.name
+                )
+            )
 
         expected = []
 
-        for success in successes:
-            hits = [f for f in failures if correlate.matches(success, f, window)]
+        for success in (e for e in events if e.is_success):
+
+            hits = [e for e in events if e.is_failure and related(success, e)]
+
             if len(hits) >= 3:
-                expected.append(correlate.Match(success, hits))
+                expected.append((success, hits))
 
         self.assertGreater(len(expected), 20)
-        self.assertEqual(
-            correlate.find_matches(failures, successes, window, 3), expected
-        )
+        self.assertEqual(engine.find_sequences(rule, events), expected)
 
     def test_reconnects_after_one_attack_are_one_alert(self):
 
@@ -190,11 +204,11 @@ class CorrelationTests(AlertTestCase):
 
         self.write("auth_2026-11-04_12-00-00.log", lines)
 
-        self.assertEqual(len(correlate.correlate(self.config).alerts), 1)
+        self.assertEqual(len(self.detect("any").new), 1)
 
         self.write("auth_2026-11-04_13-00-00.log", lines + [accepted(30)])
 
-        self.assertEqual(correlate.correlate(self.config).alerts, [])
+        self.assertEqual(self.detect("any").new, [])
         self.assertEqual(len(self.stored()), 1)
         self.assertIn("T10:00:30", self.stored()[0]["last_event_at"])
 
@@ -205,14 +219,14 @@ class CorrelationTests(AlertTestCase):
 
         self.write("auth_2026-11-04_12-00-00.log", lines)
 
-        self.assertEqual(len(correlate.correlate(self.config).alerts), 2)
+        self.assertEqual(len(self.detect("any").new), 2)
 
 
 class BurstTests(unittest.TestCase):
 
     def test_gap_is_inclusive(self):
 
-        found = alerting.bursts(
+        found = engine.bursts(
             [event(0), event(60), event(121)], timedelta(seconds=60)
         )
 

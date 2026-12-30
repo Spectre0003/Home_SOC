@@ -377,9 +377,54 @@ class _Checker:
         return value
 
 
-def parse_rule(text: str, name: str) -> Rule:
+# What a config override may change, and where that is in each rule type.
+# The rest of a rule is what it detects; to change that, write a new one.
+
+_OVERRIDES = {
+    TYPE_THRESHOLD: {"enabled", "severity", "threshold", "gap"},
+    TYPE_SEQUENCE: {"enabled", "severity", "threshold", "within"},
+}
+
+
+def _apply_override(data: dict, override: Any, name: str) -> dict:
+    """*data* with the settings from ``rules.overrides`` applied."""
+
+    kind = data.get("type")
+
+    where = f"rules.overrides.{Path(name).stem}"
+
+    if not isinstance(override, dict):
+        raise RuleError([f"{where}: must be a set of settings"])
+
+    allowed = _OVERRIDES.get(kind, set())
+
+    problems = [
+        f"{where}.{key}: cannot be overridden; {_suggest(key, allowed)}"
+        for key in override
+        if key not in allowed
+    ]
+
+    if problems:
+        raise RuleError(problems)
+
+    data = {**data, **override}
+
+    if kind == TYPE_SEQUENCE and "threshold" in override:
+
+        data["first"] = {
+            **data["first"],
+            "at_least": data.pop("threshold"),
+        }
+
+    return data
+
+
+def parse_rule(text: str, name: str, override: Any = None) -> Rule:
     """
     Build a rule from YAML text. *name* is the file name.
+
+    *override* holds settings from the configuration, which replace the
+    rule's own before it is checked, so they are checked too.
 
     Raises RuleError listing every problem found.
     """
@@ -397,6 +442,18 @@ def parse_rule(text: str, name: str) -> Rule:
 
     if not isinstance(data, dict):
         raise RuleError([f"{name}: must contain one rule"])
+
+    if override is not None:
+
+        # The rule as shipped must be sound by itself. It also makes the
+        # structure safe to rely on, and a problem after this point can
+        # only come from the override.
+
+        parse_rule(text, name)
+
+        data = _apply_override(data, override, name)
+
+        name = f"{name} (with rules.overrides)"
 
     check = _Checker(name)
 
@@ -417,7 +474,7 @@ def parse_rule(text: str, name: str) -> Rule:
 
     rule_id = check.pattern(data, "id", _ID, "linux-brute-force-source")
 
-    if rule_id is not None and name != f"{rule_id}.yml":
+    if rule_id is not None and name.split(" ")[0] != f"{rule_id}.yml":
         check.problem("id", f"the file should be named {rule_id}.yml")
 
     platform = check.choice(data, "platform", (*PLATFORMS, PLATFORM_ANY))
@@ -504,7 +561,9 @@ def rule_files(directory: Path) -> List[Path]:
     )
 
 
-def load_files(paths: Iterable[Path]) -> List[Rule]:
+def load_files(
+    paths: Iterable[Path], overrides: Optional[dict] = None
+) -> List[Rule]:
     """
     Load rule files, ordered by ID.
 
@@ -517,10 +576,18 @@ def load_files(paths: Iterable[Path]) -> List[Rule]:
 
     problems: List[str] = []
 
+    paths = list(paths)
+
+    unused = dict(overrides or {})
+
     for path in paths:
 
         try:
-            rule = parse_rule(path.read_text(encoding="utf-8"), path.name)
+            rule = parse_rule(
+                path.read_text(encoding="utf-8"),
+                path.name,
+                unused.pop(path.stem, None),
+            )
 
         except RuleError as error:
             problems.extend(error.problems)
@@ -535,13 +602,36 @@ def load_files(paths: Iterable[Path]) -> List[Rule]:
 
         rules[rule.rule_id] = rule
 
+    names = [path.stem for path in paths]
+
+    for name in unused:
+        problems.append(
+            f"rules.overrides.{name}: no such rule; {_suggest(name, names)}"
+        )
+
     if problems:
         raise RuleError(problems)
 
     return [rules[rule_id] for rule_id in sorted(rules)]
 
 
-def load_builtin() -> List[Rule]:
-    """The rules that ship with Home SOC."""
+def load(config) -> List[Rule]:
+    """
+    The rules this installation uses, with configured overrides applied.
 
-    return load_files(rule_files(BUILTIN_DIR))
+    These are the ones that ship with Home SOC, plus any in
+    ``rules.directory``.
+    """
+
+    paths = rule_files(BUILTIN_DIR)
+
+    directory = config.rules_directory
+
+    if directory is not None:
+
+        if not directory.is_dir():
+            raise RuleError([f"rules.directory: no such folder: {directory}"])
+
+        paths += rule_files(directory)
+
+    return load_files(paths, config.get("rules.overrides"))

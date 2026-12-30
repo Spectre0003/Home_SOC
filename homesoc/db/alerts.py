@@ -32,6 +32,8 @@ class Alert(NamedTuple):
     message: str
     user_name: Optional[str] = None
     source_ip: Optional[str] = None
+    title: str = ""
+    technique: str = ""
 
 
 def record(conn: sqlite3.Connection, alert: Alert) -> str:
@@ -65,8 +67,8 @@ def record(conn: sqlite3.Connection, alert: Alert) -> str:
         conn.execute(
             "INSERT INTO alerts (rule_id, entity_key, window_start, "
             "last_event_at, severity, platform, user_name, source_ip, "
-            "event_count, message, created_at, updated_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "event_count, message, created_at, updated_at, title, technique) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 alert.rule_id,
                 alert.entity_key,
@@ -80,6 +82,8 @@ def record(conn: sqlite3.Connection, alert: Alert) -> str:
                 alert.message,
                 now,
                 now,
+                alert.title,
+                alert.technique,
             ),
         )
 

@@ -12,7 +12,7 @@ Stages are registered in COMMANDS and imported lazily inside their
 handler, so a stage that fails to import — a syntax error while you are
 editing it, a missing dependency — breaks that command rather than the
 whole CLI. During a refactor this matters: you want ``homesoc config``
-to keep working while ``homesoc correlate`` is half-rewritten.
+to keep working while ``homesoc analyze`` is half-rewritten.
 
 Exit codes:
 
@@ -68,16 +68,11 @@ def cmd_config(config, args) -> int:
     print(f"  run log             {config.run_log}")
     print(f"  linux auth log      {config.linux_auth_log}")
 
-    print("\nDetection:")
-    print(f"  correlation window  {config.correlation_window}")
-    print(f"  min failures        {config.get('correlation.min_failures')}")
+    print("\nRules:")
+    print(f"  own rules           {config.rules_directory or '(none)'}")
     print(
-        f"  linux failed/ip     "
-        f"{config.get('detection.linux.bruteforce_per_ip_threshold')}"
-    )
-    print(
-        f"  windows failed/acct "
-        f"{config.get('detection.windows.failed_per_account_threshold')}"
+        f"  overrides           "
+        f"{', '.join(config.get('rules.overrides')) or '(none)'}"
     )
 
     print("\nResponse:")
@@ -123,6 +118,14 @@ def cmd_config(config, args) -> int:
             problems.append(
                 f"cannot create the database in: {config.database_path.parent}"
             )
+
+        from homesoc.rules import loader
+
+        try:
+            loader.load(config)
+
+        except loader.RuleError as error:
+            problems.extend(error.problems)
 
         if config.unknown_keys:
             problems.append(
@@ -188,41 +191,13 @@ def cmd_ingest(config, args) -> int:
 
 
 def cmd_analyze(config, args) -> int:
-    """Analyze collected logs and raise alerts."""
+    """Run the detection rules over the stored events."""
+
+    from homesoc.detect import engine
 
     platform = getattr(args, "platform", "all")
 
-    alerts = 0
-
-    if platform in ("all", "linux"):
-
-        from homesoc.detect import linux
-
-        logger.info("--- Linux analysis ---")
-        alerts += len(linux.analyze(config).alerts)
-
-    if platform in ("all", "windows"):
-
-        from homesoc.detect import windows
-
-        logger.info("--- Windows analysis ---")
-        alerts += len(windows.analyze(config).alerts)
-
-    logger.info("Analysis complete: %d alert(s) raised", alerts)
-
-    return EXIT_OK
-
-
-def cmd_correlate(config, args) -> int:
-    """Correlate authentication events across platforms."""
-
-    from homesoc.detect import correlate
-
-    result = correlate.correlate(config)
-
-    logger.info(
-        "Correlation complete: %d alert(s) raised", len(result.alerts)
-    )
+    engine.run(config, None if platform == "all" else platform)
 
     return EXIT_OK
 
@@ -307,17 +282,7 @@ def cmd_rules(config, args) -> int:
 
     paths = [Path(name) for name in getattr(args, "files", [])]
 
-    try:
-        rules = loader.load_files(paths) if paths else loader.load_builtin()
-
-    except loader.RuleError as error:
-
-        for problem in error.problems:
-            print(f"  {problem}")
-
-        logger.error("%d problem(s) found", len(error.problems))
-
-        return EXIT_FAILED
+    rules = loader.load_files(paths) if paths else loader.load(config)
 
     if args.rules_command == "check":
         print(f"{len(rules)} rule(s) valid")
@@ -562,7 +527,6 @@ def cmd_run(config, args) -> int:
         ("collect", cmd_collect),
         ("ingest", cmd_ingest),
         ("analyze", cmd_analyze),
-        ("correlate", cmd_correlate),
         ("summary", cmd_summary),
         ("incidents", cmd_incidents),
         ("respond", cmd_respond),
@@ -592,8 +556,7 @@ COMMANDS = {
     "config": (cmd_config, "Show and check the resolved configuration"),
     "collect": (cmd_collect, "Collect logs from configured sources"),
     "ingest": (cmd_ingest, "Load collected logs into the database"),
-    "analyze": (cmd_analyze, "Analyze stored events and raise alerts"),
-    "correlate": (cmd_correlate, "Correlate authentication events"),
+    "analyze": (cmd_analyze, "Run the detection rules over stored events"),
     "alerts": (cmd_alerts, "List the most recent alerts"),
     "summary": (cmd_summary, "Summarise the stored alerts"),
     "incidents": (cmd_incidents, "Open an incident for each new alert"),
@@ -677,9 +640,10 @@ def build_parser() -> argparse.ArgumentParser:
         if name == "analyze":
             subparser.add_argument(
                 "--platform",
-                choices=("all", "linux", "windows"),
+                choices=("all", "linux", "windows", "any"),
                 default="all",
-                help="Which platform's logs to analyze (default: all)",
+                help="Run only the rules for this platform; 'any' means the "
+                "rules that span platforms (default: all)",
             )
 
         if name == "alerts":
@@ -703,7 +667,7 @@ def build_parser() -> argparse.ArgumentParser:
             rules_sub.add_parser(
                 "check",
                 parents=[common],
-                help="Validate rule files (default: the built-in ones)",
+                help="Validate rule files (default: every rule in use)",
             ).add_argument("files", nargs="*", metavar="FILE")
 
         if name == "db":
@@ -781,6 +745,9 @@ def main(argv=None) -> int:
         for key in config.unknown_keys:
             logger.warning("Unrecognised config key: %s", key)
 
+    for notice in config.notices:
+        logger.warning("Config: %s", notice)
+
     handler, _ = COMMANDS[args.command]
 
     try:
@@ -803,6 +770,18 @@ def main(argv=None) -> int:
 
         if isinstance(error, DatabaseError):
             logger.error("%s", error)
+            return EXIT_FAILED
+
+        from homesoc.rules.loader import RuleError
+
+        if isinstance(error, RuleError):
+
+            for problem in error.problems:
+                logger.error("%s", problem)
+
+            logger.error(
+                "%d problem(s) in the detection rules", len(error.problems)
+            )
             return EXIT_FAILED
 
         logger.exception("Unhandled error in '%s'", args.command)
