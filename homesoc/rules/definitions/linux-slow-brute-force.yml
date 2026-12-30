@@ -1,0 +1,22 @@
+id: linux-slow-brute-force
+title: Slow brute force from a single source IP
+description: >
+  Failed SSH logins from one address that keep coming for at least 12 hours.
+  Catches an attacker who waits long enough between attempts to stay under
+  linux-brute-force-source. A pause of more than a day starts a new count.
+type: threshold
+platform: linux
+severity: medium
+technique: T1110.001
+
+match:
+  event.action: ssh_login
+  event.outcome: failure
+group_by: [source.ip]
+threshold: 10
+gap: 24h
+lasting: 12h
+
+message: "Slow brute-force activity detected from {source.ip} ({count} failed login attempts)."
+false_positives:
+  - A scheduled job that still uses an old password

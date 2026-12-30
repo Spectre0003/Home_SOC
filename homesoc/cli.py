@@ -273,6 +273,26 @@ def cmd_dashboard(config, args) -> int:
     return EXIT_OK
 
 
+def _rule_activity(config) -> dict:
+    """Alerts per rule, or nothing if there is no usable database yet."""
+
+    from contextlib import closing
+
+    from homesoc import db
+    from homesoc.db import alerts
+
+    if not config.database_path.exists():
+        return {}
+
+    try:
+        with closing(db.open_database(config, auto_migrate=False)) as conn:
+            return alerts.activity_by_rule(conn)
+
+    except db.DatabaseError as error:
+        logger.debug("No alert counts: %s", error)
+        return {}
+
+
 def cmd_rules(config, args) -> int:
     """List the detection rules, or check rule files."""
 
@@ -288,6 +308,8 @@ def cmd_rules(config, args) -> int:
         print(f"{len(rules)} rule(s) valid")
         return EXIT_OK
 
+    activity = _rule_activity(config)
+
     for rule in rules:
 
         state = "" if rule.enabled else "  (disabled)"
@@ -297,6 +319,12 @@ def cmd_rules(config, args) -> int:
             f"{rule.platform or 'any':<9}{rule.technique:<11}{state}".rstrip()
         )
         print(f"      {rule.title}")
+
+        if rule.rule_id in activity:
+
+            total, last = activity[rule.rule_id]
+
+            print(f"      {total} alert(s), last activity {last[:10]}")
 
     techniques = {rule.technique for rule in rules if rule.enabled}
 

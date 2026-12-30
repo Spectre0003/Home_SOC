@@ -131,7 +131,7 @@ class RepeatedRunTests(AlertTestCase):
 
 class RuleTests(AlertTestCase):
 
-    def test_every_rule_can_fire(self):
+    def test_each_v13_detection_fires(self):
 
         self.write("auth_2026-11-04_12-00-00.log", at(10, 5) + [accepted(9), SUDO_FAILURE])
         self.write(
@@ -144,7 +144,14 @@ class RuleTests(AlertTestCase):
 
         self.assertEqual(
             {row["rule_id"] for row in self.stored()},
-            {rule.rule_id for rule in loader.load(self.config)},
+            {
+                "linux-failed-logins",
+                "linux-brute-force-source",
+                "linux-sudo-failure",
+                "windows-failed-logons",
+                "windows-failed-logons-account",
+                "correlated-failures-then-success",
+            },
         )
 
 

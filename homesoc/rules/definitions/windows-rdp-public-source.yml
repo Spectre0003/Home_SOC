@@ -1,0 +1,23 @@
+id: windows-rdp-public-source
+title: Remote desktop logon from a public address
+description: >
+  A successful remote desktop logon (event 4624, logon type 10) from an
+  internet address. Remote desktop should only be reachable from inside the
+  network, so one is enough.
+type: threshold
+platform: windows
+severity: high
+technique: T1133
+
+match:
+  event.action: windows_logon
+  event.outcome: success
+  logon_type: 10
+  source.scope: public
+group_by: [user.name, source.ip]
+threshold: 1
+gap: 60m
+
+message: "Remote desktop logon to account {user.name} from public address {source.ip}."
+false_positives:
+  - Deliberate remote access that does not go through a VPN

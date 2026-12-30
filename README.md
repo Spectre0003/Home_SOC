@@ -4,7 +4,7 @@ A small, custom Security Operations Center (SOC) lab built to learn and demonstr
 
 ## Current Progress
 
-v1.0 completed the core SOC detection and reporting pipeline. v1.1 restructured that pipeline into an installable, configurable Python package. v1.2 replaced regex-scraped log lines with a normalized event schema and real parsers, and replaced the manual Windows collection script with an automated WinRM pull — verified against real Linux and Windows data, including a live diagnosis and fix of a genuine data-corruption bug. v1.3 moved everything the pipeline remembers into a SQLite database, so each finding is recorded once however often the pipeline runs.
+v1.0 completed the core SOC detection and reporting pipeline. v1.1 restructured that pipeline into an installable, configurable Python package. v1.2 replaced regex-scraped log lines with a normalized event schema and real parsers, and replaced the manual Windows collection script with an automated WinRM pull — verified against real Linux and Windows data, including a live diagnosis and fix of a genuine data-corruption bug. v1.3 moved everything the pipeline remembers into a SQLite database, so each finding is recorded once however often the pipeline runs. v1.4 moved the detections out of Python into rule files, so adding a detection means adding a file.
 
 - Linux log collection
 - Linux authentication and sudo analysis
@@ -20,9 +20,10 @@ v1.0 completed the core SOC detection and reporting pipeline. v1.1 restructured 
 - Attack scenario testing (validated end-to-end against both Linux and Windows targets)
 - Installable package with external configuration and a single CLI (v1.1)
 - Normalized event schema, real parsers, and automated Windows collection (v1.2)
-- **SQLite datastore with migrations, backups and retention (v1.3)**
+- SQLite datastore with migrations, backups and retention (v1.3)
+- **Detections as YAML rules, mapped to MITRE ATT&CK (v1.4)**
 
-**Current stage:** v1.3 complete. See `ROADMAP.md` for the ten-stage plan through v2.0.
+**Current stage:** v1.4 complete. See `ROADMAP.md` for the ten-stage plan through v2.0.
 
 ## Installation
 
@@ -59,7 +60,7 @@ backups/
 
 ## Configuration
 
-All paths and thresholds live in `config.yaml`. Nothing in the source contains an absolute path or a magic number.
+Paths and settings live in `config.yaml`; what to detect, and at what threshold, lives in the rule files.
 
 `config.yaml` is gitignored; `config.example.yaml` is committed and documents every key. Configuration is deep-merged over built-in defaults, so a file naming only the two or three values you want to change is valid — and the pipeline runs correctly with no config file at all.
 
@@ -85,10 +86,8 @@ Key settings:
 | `collection.windows.host` | Windows endpoint to pull events from; `null` disables Windows collection |
 | `collection.windows.username` | Dedicated low-privilege account — see Windows Collection Setup below |
 | `collection.windows.max_events` | Bootstrap window and per-call incremental safety cap |
-| `detection.linux.*`, `detection.windows.*` | Detection thresholds, applied to one burst of activity |
-| `detection.burst_gap_minutes` | Pause that separates two bursts (default 60) |
-| `correlation.window_minutes` | Correlation time window |
-| `correlation.min_failures` | Failures required before a success correlates |
+| `rules.directory` | A folder of your own rules, used as well as the built-in ones |
+| `rules.overrides` | Changes to individual rules — see Detection Rules below |
 | `response.severities` | Which severities trigger a simulated action |
 | `retention.events_days` | Age at which `homesoc db prune` deletes events (default 90) |
 | `retention.files_days` | Age at which it deletes collected log files (default 14) |
@@ -145,7 +144,7 @@ Windows Endpoint                Linux (SOC server)
       |          homesoc.db           |
       |                               |
       |   events                      |
-      |     |  detect, correlate      |
+      |     |  rule engine            |
       |     v                         |
       |   alerts                      |
       |     |  one incident per alert |
@@ -205,12 +204,13 @@ homesoc/
 |   |   +-- linux.py
 |   |   +-- windows.py           # WinRM pull over pypsrp, incremental
 |   |
+|   +-- rules/                   # detections as data (v1.4)
+|   |   +-- definitions/*.yml    # one file per detection
+|   |   +-- model.py             # what a rule can say
+|   |   +-- loader.py            # reading and validating rules
+|   |
 |   +-- detect/
-|   |   +-- rules.py             # rule IDs, severity, ATT&CK technique
-|   |   +-- alerting.py          # bursts, thresholds, recording alerts
-|   |   +-- linux.py
-|   |   +-- windows.py
-|   |   +-- correlate.py
+|   |   +-- engine.py            # runs the rules over stored events
 |   |
 |   +-- report/
 |   |   +-- summary.py
@@ -270,6 +270,99 @@ homesoc db prune                # delete it
 
 All stored and displayed times are UTC.
 
+## Detection Rules
+
+| Rule | Severity | Technique | Fires on |
+|---|---|---|---|
+| `linux-failed-logins` | MEDIUM | T1110 | 5 failed SSH logins on one host |
+| `linux-brute-force-source` | HIGH | T1110.001 | 5 failed SSH logins from one address |
+| `linux-password-spray` | HIGH | T1110.003 | 5 different accounts tried from one address |
+| `linux-slow-brute-force` | MEDIUM | T1110.001 | 10 failures from one address, going on for 12 hours |
+| `linux-sudo-failure` | MEDIUM | T1548.003 | 1 failed sudo password |
+| `windows-failed-logons` | MEDIUM | T1110 | 5 failed logons on one host |
+| `windows-failed-logons-account` | MEDIUM | T1110.001 | 3 failed logons for one account |
+| `windows-password-spray` | HIGH | T1110.003 | 5 different accounts tried from one address |
+| `windows-slow-brute-force` | MEDIUM | T1110.001 | 10 failures for one account, going on for 12 hours |
+| `windows-rdp-public-source` | HIGH | T1133 | 1 remote desktop logon from an internet address |
+| `correlated-failures-then-success` | CRITICAL | T1110 | 3 failures, then a success within 5 minutes |
+
+```bash
+homesoc rules list              # every rule, with how often it has fired
+homesoc rules check             # validate the rules in use
+homesoc rules check my-rule.yml # validate a file you are writing
+```
+
+### Tuning a rule
+
+Set `enabled`, `severity`, `threshold`, `gap` or `lasting` (`within` instead of the last two for a sequence rule) in `config.yaml`. The rule file stays as it is, so updates to it don't conflict with your changes.
+
+```yaml
+rules:
+  overrides:
+    linux-failed-logins:
+      threshold: 10
+    linux-sudo-failure:
+      enabled: false
+```
+
+### Writing a rule
+
+Create a file named after the rule's ID in the folder `rules.directory` points to. This one reports any failed SSH login as root:
+
+```yaml
+id: linux-root-login-attempt
+title: SSH login attempt as root
+description: Nobody should log in as root here, so one attempt is enough.
+type: threshold
+platform: linux              # linux, windows or any
+severity: high               # info, low, medium, high or critical
+technique: T1110             # MITRE ATT&CK technique
+
+match:                       # every condition must hold
+  event.action: ssh_login
+  event.outcome: failure
+  user.name: root
+group_by: [source.ip]        # one alert for each different value
+threshold: 1
+gap: 60m                     # a longer pause than this starts a new alert
+
+message: "SSH login attempt as root from {source.ip} ({count} attempts)."
+false_positives:
+  - An administrator who forgot to use their own account
+```
+
+Check it with `homesoc rules check`, then run `homesoc analyze`. It runs over everything stored, so it also finds past activity.
+
+**Conditions** compare a field with a value, a list of values (any of them), or `{not: ...}` either of those:
+
+```yaml
+match:
+  event.action: [ssh_login, windows_logon]
+  user.name: {not: [backup, monitoring]}
+```
+
+| Field | Values |
+|---|---|
+| `platform` | `linux`, `windows` |
+| `host` | Name of the machine that logged the event |
+| `event.category` | `authentication` |
+| `event.action` | `ssh_login`, `sudo_auth`, `windows_logon` |
+| `event.outcome` | `success`, `failure` |
+| `user.name` | Account name |
+| `source.ip` | Source address |
+| `source.scope` | `public` or `private` |
+| `logon_type` | Windows logon type, such as `10` for remote desktop |
+| `status`, `sub_status` | Windows failure codes |
+
+**Optional settings for a `threshold` rule:**
+
+- `distinct: user.name` counts different accounts instead of events, as the password spraying rules do.
+- `lasting: 12h` requires the activity to go on that long, as the slow brute-force rules do.
+
+**A `sequence` rule** has `first` (a `match` and `at_least`), `then` (conditions) and `within`, instead of `match`, `threshold` and `gap`. `correlated-failures-then-success.yml` is the example to copy.
+
+A mistake in any rule stops detection, and the message says which file and key to fix. Skipping the broken rule would leave a gap that looks like a quiet network.
+
 ## Components
 
 ### `homesoc/cli.py`
@@ -293,7 +386,7 @@ Console output plus a rotating run log. The console honours `--verbose` / `--qui
 The datastore. `connection.py` opens the database with the same settings everywhere (owner-only file, write-ahead logging, foreign keys on) and provides explicit transactions. `migrate.py` applies the numbered files in `migrations/`; it refuses to run if an applied file has been edited since, or if the database is newer than the code. The remaining modules hold the queries for one group of tables each, and never commit: the caller decides what belongs in one transaction.
 
 ### `homesoc/ingest.py`
-Loads collected files into the database, one transaction per file. It ignores a final line that `auth.log` was still writing when it was copied, and gives syslog lines without a year the right one when they are read in the following January. `analyze` and `correlate` run it themselves, so there is no separate step to forget.
+Loads collected files into the database, one transaction per file. It ignores a final line that `auth.log` was still writing when it was copied, and gives syslog lines without a year the right one when they are read in the following January. `analyze` runs it itself, so there is no separate step to forget.
 
 ### `homesoc/retention.py`
 Implements `homesoc db prune`, described under Database.
@@ -313,54 +406,14 @@ Collects Linux authentication logs and system journal data into timestamped file
 ### `homesoc/collect/windows.py`
 Pulls new Security events from the Windows endpoint over WinRM (`pypsrp`), rather than waiting for a script to be run by hand on the endpoint. The collector's position, stored in the database, means each collection asks for only what's new since last time; a Security log clear or replacement is detected and recovered from automatically. Events are joined with an XML-illegal delimiter and reconstructed on receipt rather than trusting newlines during transit — PowerShell's own output formatter word-wraps long strings before either transport library involved ever sees them (ADR 0003).
 
-### `homesoc/detect/rules.py`
-The identity of each detection rule: ID, severity, platform, ATT&CK technique and a readable reason. Stage 4's YAML rules will use the same IDs.
+### `homesoc/rules/`
+The detections, as YAML files in `definitions/`, and the code that loads them. `loader.py` checks each rule for unknown keys, fields and values, and reports every problem at once. `model.py` defines what a rule can say, which is deliberately little (ADR 0006).
 
-| Rule | Severity | Technique |
-|---|---|---|
-| `linux-failed-logins` | MEDIUM | T1110 |
-| `linux-brute-force-source` | HIGH | T1110.001 |
-| `linux-sudo-failure` | MEDIUM | T1548.003 |
-| `windows-failed-logons` | MEDIUM | T1110 |
-| `windows-failed-logons-account` | MEDIUM | T1110.001 |
-| `correlated-failures-then-success` | CRITICAL | T1110 |
+### `homesoc/detect/engine.py`
+Runs the rules over the stored events. It knows how to count and how to look for a sequence, but nothing about any particular attack.
 
-### `homesoc/detect/alerting.py`
-Groups events into bursts, applies thresholds, and records the resulting alerts. A burst is activity with no pause longer than `detection.burst_gap_minutes`. If the activity continues, its alert is updated; a later burst is a new alert (ADR 0005).
-
-### `homesoc/detect/linux.py`
-Reads stored Linux events and reports on:
-
-- Failed logins
-- Successful logins
-- Brute-force activity by source IP
-- Sudo authentication failures
-- Sudo command execution
-
-### `homesoc/detect/windows.py`
-Reads stored Windows events, across every collection rather than only the newest file:
-
-- Event ID 4624 — successful logon
-- Event ID 4625 — failed logon
-- Event ID 4672 — privileged logon activity (informational count only, not an Event)
-- Repeated failed logins by account
-
-### `homesoc/detect/correlate.py`
-Correlates authentication events across platforms:
-
-```text
-Multiple failed logins
-        +
-Successful login
-        +
-Matching account/source
-        +
-Short time window
-        =
-Authentication attack pattern
-```
-
-Each success is compared only with the failures inside its own time window, found by binary search. Several logins by one account and source after the same failures are one alert.
+- **Threshold rules** group events into bursts: activity with no pause longer than the rule's `gap`. If the activity continues, its alert is updated; a later burst is a new alert (ADR 0005).
+- **Sequence rules** compare each final event only with the events inside its own time window. Several successes after the same failures are one alert. An account or address missing from one event does not rule out a match, because Windows often omits the address of a failed logon.
 
 ### `homesoc/report/summary.py`
 Total alert count, severity breakdown, top source IPs (flagging any outside RFC1918 space), recent alerts, and a high-level assessment.
@@ -387,10 +440,9 @@ Or individual stages:
 
 ```bash
 homesoc collect
-homesoc ingest                  # optional; analyze and correlate do this too
-homesoc analyze                 # both platforms
+homesoc ingest                  # optional; analyze does this too
+homesoc analyze                 # run every detection rule
 homesoc analyze --platform windows
-homesoc correlate
 homesoc alerts --limit 20       # stored alerts, latest activity first
 homesoc summary
 homesoc incidents
@@ -408,38 +460,6 @@ homesoc -c /tmp/test.yaml run   # run against an isolated config
 ```
 
 `python3 -m homesoc.cli run` is equivalent and does not depend on the console script being installed.
-
-## Current Detection Coverage
-
-### Linux
-
-```text
-Failed authentication
-Successful authentication
-Brute-force activity
-Sudo authentication failure
-Sudo command execution
-```
-
-### Windows
-
-```text
-4624 → Successful logon
-4625 → Failed logon
-4672 → Special privileges assigned
-```
-
-### Correlation
-
-```text
-Failed authentication
-        ↓
-Repeated attempts
-        ↓
-Successful authentication
-        ↓
-Correlated attack alert
-```
 
 ## Current Status
 
@@ -462,7 +482,8 @@ Correlated attack alert
 | Package structure and configuration (v1.1) | Complete |
 | Normalized event schema, parsers, WinRM collection (v1.2) | Complete |
 | SQLite datastore (v1.3) | Complete |
-| YAML rule engine (v1.4) | Planned |
+| YAML rule engine (v1.4) | Complete |
+| Full test suite and CI (v1.5) | Planned |
 
 ## Testing & Validation
 
@@ -500,7 +521,7 @@ Both bugs were found and fixed live against the real lab, in the order the evide
 
 ### v1.3 verification
 
-78 unit tests cover the datastore, ingest, alerting, incidents and retention. Run them with:
+Unit tests, 78 at the time, cover the datastore, ingest, alerting, incidents and retention. Run them with:
 
 ```bash
 python -m unittest discover -s tests
@@ -512,19 +533,26 @@ Beyond those:
 - **On the real deployment.** 35 collected files became 317 distinct events. The Windows collector carried its position over from the old watermark file and resumed there, fetching the 137 events added since. 98 alert lines and 91 incidents from v1.2 became 4 alerts and 4 incidents, and a second run added none.
 - **Correlation speed.** Matching 100,000 generated events took 0.13 seconds, against roughly 155 seconds estimated for the previous method.
 
+### v1.4 verification
+
+The rule engine replaced all of the detection code, so it was compared with v1.3 on five sets of random logs. Both raised the same 1,385 alerts, identical in time, count and wording. A v1.3 database was then upgraded, and every alert in it was recognised as already known.
+
+The five new rules have tests for firing, for staying quiet just below their threshold, and for not firing on activity that belongs to another rule. They have not yet been tested with a real attack in the lab.
+
 ## Known Limitations / Future Work
 
 This is a learning/portfolio SOC, not a production system. Known gaps, by design or by scope. `ROADMAP.md` tracks each with a defect ID and the stage that addresses it.
 
-- **Slow attacks go undetected.** An attacker who tries less often than `detection.burst_gap_minutes` never forms a burst. (Stage 4)
-- **Different alerts for one attack aren't grouped.** A brute force that succeeds raises a brute-force alert and a correlation alert, and so two incidents. (D14 — Stage 7)
+- **Different alerts for one attack aren't grouped.** A brute force that succeeds triggers at least two rules, and a password spray can trigger three, each opening its own incident. (D14 — Stage 7)
 - **Incident status never transitions.** Every incident defaults to `open`; nothing closes, triages, or re-scores one. (Stage 7)
 - **Response only covers CRITICAL incidents with a known source IP.** Configurable now, but HIGH and MEDIUM incidents get no action by default. (Stage 7)
 - **Response actions are simulated, log-only.** Nothing is wired to a firewall or other enforcement point — a deliberate boundary, not an oversight.
 - **A failed Windows collection doesn't fail the run.** It is logged as an error, but `homesoc run` still reports "Pipeline complete" if Linux collection worked. (Stage 8)
 - **Retention isn't automatic.** `homesoc db prune` has to be run by hand or scheduled. (Stage 8)
-- **Tests don't run automatically,** and the v1.1 and v1.2 modules have little coverage of their own. (Stage 5)
-- **Detection is threshold-based, not behavioral or ML-driven.** Rules like "5+ failed logins" are simple by design — intentional for a learning project, but worth stating plainly. (Stage 4)
+- **Tests don't run automatically,** and the parsers and Linux collector have little coverage of their own. (Stage 5)
+- **Detection is rule-based, not behavioral or ML-driven.** Rules like "5 failed logins" are simple by design — intentional for a learning project, but worth stating plainly.
+- **Password spraying from many addresses goes unseen as such.** The spraying rules look at one source address at a time.
+- **Some Windows failed logons have no source address,** so the Windows spraying rule cannot count them.
 
 ## Goal
 

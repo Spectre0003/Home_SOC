@@ -9,7 +9,7 @@ by visibility. Every stage ends with a version bump, a `README.md` update, an
 | 1 | v1.1 | Package, config, shared library | Complete |
 | 2 | v1.2 | Event schema, parser layer, Windows collection redesign | Complete |
 | 3 | v1.3 | SQLite datastore | Complete |
-| 4 | v1.4 | Detections as data (YAML rule engine) | |
+| 4 | v1.4 | Detections as data (YAML rule engine) | Complete |
 | 5 | v1.5 | Test suite + CI | |
 | 6 | v1.6 | Enrichment, ATT&CK mapping, risk scoring | |
 | 7 | v1.7 | Incident lifecycle + analyst CLI | |
@@ -256,6 +256,17 @@ threshold appears as a Python literal, and a new rule requires zero code changes
 
 **Docs:** README gains a "Writing a detection rule" section with the schema and a worked
 example; architecture.md shows the rule loader and evaluator as distinct components.
+
+**As built:**
+- The example above became `linux-brute-force-source.yml`. Rules use a `gap` between
+  events (ADR 0005) instead of a fixed `window`, and `technique` without the tactic.
+- Only `threshold` and `sequence` exist. `absence` and `allowlist_violation` wait for
+  a detection that needs them.
+- Validation is in Python instead of JSON Schema (ADR 0006). The command is
+  `homesoc rules check`.
+- There is no `rules` table. Rules are turned off in `config.yaml`, and how often one
+  has fired is counted from its alerts.
+- Five detections were added, including the slow brute force left open by Stage 3.
 
 ---
 

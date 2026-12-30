@@ -129,6 +129,20 @@ def count(conn: sqlite3.Connection) -> int:
     return conn.execute("SELECT COUNT(*) FROM alerts").fetchone()[0]
 
 
+def activity_by_rule(
+    conn: sqlite3.Connection,
+) -> Dict[str, Tuple[int, str]]:
+    """Per rule ID: how many alerts, and the time of the latest activity."""
+
+    return {
+        rule_id: (total, last)
+        for rule_id, total, last in conn.execute(
+            "SELECT rule_id, COUNT(*), MAX(last_event_at) FROM alerts "
+            "GROUP BY rule_id"
+        )
+    }
+
+
 def count_by_severity(conn: sqlite3.Connection) -> Dict[str, int]:
     """Number of alerts per severity name."""
 

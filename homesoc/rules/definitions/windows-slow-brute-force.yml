@@ -1,0 +1,22 @@
+id: windows-slow-brute-force
+title: Slow brute force against a single Windows account
+description: >
+  Failed logons (event 4625) for one account that keep coming for at least 12
+  hours. Grouped by account and not by address, because Windows often records
+  no address for a failed logon. A pause of more than a day starts a new count.
+type: threshold
+platform: windows
+severity: medium
+technique: T1110.001
+
+match:
+  event.action: windows_logon
+  event.outcome: failure
+group_by: [user.name]
+threshold: 10
+gap: 24h
+lasting: 12h
+
+message: "Slow brute-force activity detected against Windows account {user.name} ({count} failed attempts)."
+false_positives:
+  - A service, mapped drive or scheduled task using an expired password

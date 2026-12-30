@@ -3,6 +3,41 @@
 All notable changes to this project are documented here.
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.4.0] - 2026-12-30
+
+Stage 4 of the v2.0 roadmap: detections are data. Each one is a YAML file, and one
+engine runs them all.
+
+### Added
+- `homesoc/rules/` — the rule format, a loader that validates every rule, and the
+  rules themselves
+- `homesoc/detect/engine.py` — runs `threshold` and `sequence` rules
+- Five detections: password spraying (Linux and Windows), slow brute force (Linux
+  and Windows), and remote desktop logon from a public address
+- `homesoc rules list`, showing how often each rule has fired, and
+  `homesoc rules check`
+- `rules.directory` for your own rules and `rules.overrides` for tuning
+- `source.scope`, telling public addresses from private ones
+- ADR 0006 (rule engine)
+
+### Changed
+- `homesoc analyze` runs every rule, including the correlation. `--platform any`
+  runs only the rules that span platforms
+- An invalid rule stops detection instead of being skipped
+- Alerts store their rule's title and ATT&CK technique
+
+### Removed
+- `homesoc correlate`
+- `detect/linux.py`, `detect/windows.py`, `detect/correlate.py`
+- The `detection` and `correlation` sections of `config.yaml`
+
+### Migration
+- Migration 0005 fills in the title and technique of existing alerts
+- Old detection settings that differ from the default are applied as overrides, with
+  a message naming the new setting. The old sections can then be deleted
+- The new rules also run over stored events, so they may raise alerts for past
+  activity on the first run
+
 ## [1.3.0] - 2026-12-29
 
 Stage 3 of the v2.0 roadmap: a SQLite datastore replaces the flat files that held

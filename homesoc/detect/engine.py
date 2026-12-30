@@ -142,6 +142,11 @@ def _threshold(rule: Rule, events: List[Event]) -> List[Alert]:
 
         for burst in bursts(entity_events, rule.gap):
 
+            length = burst[-1].timestamp - burst[0].timestamp
+
+            if rule.lasting is not None and length < rule.lasting:
+                continue
+
             if rule.distinct is None:
                 count = len(burst)
 

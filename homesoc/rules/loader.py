@@ -24,6 +24,8 @@ from homesoc.common.severity import Severity
 from homesoc.parse import event as vocabulary
 from homesoc.rules.model import (
     FIELDS,
+    SCOPE_PRIVATE,
+    SCOPE_PUBLIC,
     TYPE_SEQUENCE,
     TYPE_THRESHOLD,
     Condition,
@@ -43,6 +45,7 @@ PLATFORMS = (vocabulary.PLATFORM_LINUX, vocabulary.PLATFORM_WINDOWS)
 
 _KNOWN_VALUES = {
     "platform": set(PLATFORMS),
+    "source.scope": {SCOPE_PUBLIC, SCOPE_PRIVATE},
     "event.category": {vocabulary.CATEGORY_AUTHENTICATION},
     "event.action": {
         vocabulary.ACTION_SSH_LOGIN,
@@ -72,7 +75,7 @@ _COMMON_KEYS = {
 _OPTIONAL_KEYS = {"enabled", "false_positives", "references"}
 
 _TYPE_KEYS = {
-    TYPE_THRESHOLD: ({"match", "threshold", "gap"}, {"distinct"}),
+    TYPE_THRESHOLD: ({"match", "threshold", "gap"}, {"distinct", "lasting"}),
     TYPE_SEQUENCE: ({"first", "then", "within"}, set()),
 }
 
@@ -381,7 +384,7 @@ class _Checker:
 # The rest of a rule is what it detects; to change that, write a new one.
 
 _OVERRIDES = {
-    TYPE_THRESHOLD: {"enabled", "severity", "threshold", "gap"},
+    TYPE_THRESHOLD: {"enabled", "severity", "threshold", "gap", "lasting"},
     TYPE_SEQUENCE: {"enabled", "severity", "threshold", "within"},
 }
 
@@ -497,6 +500,10 @@ def parse_rule(text: str, name: str, override: Any = None) -> Rule:
         fields["match"] = check.match(data, "match")
         fields["threshold"] = check.count(data, "threshold")
         fields["gap"] = check.duration(data, "gap")
+        fields["lasting"] = check.duration(data, "lasting")
+
+        if fields["lasting"] and fields["threshold"] == 1:
+            check.problem("lasting", "needs a threshold of at least 2")
 
         if "distinct" in data and check.field("distinct", data["distinct"]):
 

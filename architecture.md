@@ -4,9 +4,9 @@
 
 The Home SOC has completed its full pipeline — collection, analysis, detection, correlation, alerting, incident reporting, automated response, dashboard, and end-to-end attack scenario testing against both Linux and Windows targets.
 
-v1.1 restructured that pipeline into an installable Python package with external configuration, shared libraries, structured logging, and a single CLI. v1.2 replaced regex-scraped log lines with a normalized event schema and real parsers for both platforms, and replaced the manual, push-based Windows collector with an automated WinRM pull. Both were verified against real Linux and Windows data — the Windows side required a live diagnosis and fix of a genuine output-corruption bug, documented in ADR 0003. v1.3 replaced the flat files that held alerts, incidents, actions and state with a SQLite database.
+v1.1 restructured that pipeline into an installable Python package with external configuration, shared libraries, structured logging, and a single CLI. v1.2 replaced regex-scraped log lines with a normalized event schema and real parsers for both platforms, and replaced the manual, push-based Windows collector with an automated WinRM pull. Both were verified against real Linux and Windows data — the Windows side required a live diagnosis and fix of a genuine output-corruption bug, documented in ADR 0003. v1.3 replaced the flat files that held alerts, incidents, actions and state with a SQLite database. v1.4 replaced the hardcoded detectors with a rule engine and a set of YAML rules.
 
-**Current phase:** v1.3 complete. Stage 4 (YAML rule engine) is next. See `ROADMAP.md`.
+**Current phase:** v1.4 complete. Stage 5 (test suite and CI) is next. See `ROADMAP.md`.
 
 ## 2. Architecture
 
@@ -34,7 +34,7 @@ Windows Endpoint                Linux (SOC server)
       |          homesoc.db           |
       |                               |
       |   events                      |
-      |     |  detect, correlate      |
+      |     |  rule engine            |
       |     v                         |
       |   alerts                      |
       |     |  one incident per alert |
@@ -60,7 +60,7 @@ Windows Endpoint                Linux (SOC server)
 
 The Windows endpoint runs no agent and holds no credential for the SOC. The account used to read it, and the position reached in its log, exist only on the SOC server.
 
-### 2.2 Software layers (v1.3)
+### 2.2 Software layers (v1.4)
 
 ```text
                           homesoc.cli
@@ -72,8 +72,8 @@ The Windows endpoint runs no agent and holds no credential for the SOC. The acco
    v         v         v               v          v         v
 collect   ingest    detect          report     respond   retention
    |         |         |               |          |         |
-   |         v         |               |          |         |
-   |       parse       |               |          |         |
+   |         v         v               |          |         |
+   |       parse     rules             |          |         |
    |         |         |               |          |         |
    +---------+---------+-------+-------+----------+---------+
                                |
@@ -84,7 +84,7 @@ collect   ingest    detect          report     respond   retention
                         homesoc.common
 ```
 
-Stages pass data to each other through the database and never call each other, with one exception: the detectors run ingest first, so that analysis always sees everything collected. Reports also take the readable reason for an alert from `detect/rules.py`.
+Stages pass data to each other through the database and never call each other, with one exception: the rule engine runs ingest first, so that analysis always sees everything collected. A rule's title and technique are copied onto its alerts, so reports never need the rule files.
 
 SQL appears only in `homesoc.db`, `ingest.py` and `retention.py`.
 
@@ -143,12 +143,13 @@ homesoc/
 |   |   +-- linux.py
 |   |   +-- windows.py           # WinRM pull over pypsrp, incremental
 |   |
+|   +-- rules/                   # detections as data (v1.4)
+|   |   +-- definitions/*.yml    # one file per detection
+|   |   +-- model.py             # what a rule can say
+|   |   +-- loader.py            # reading and validating rules
+|   |
 |   +-- detect/
-|   |   +-- rules.py             # rule IDs, severity, ATT&CK technique
-|   |   +-- alerting.py          # bursts, thresholds, recording alerts
-|   |   +-- linux.py
-|   |   +-- windows.py
-|   |   +-- correlate.py
+|   |   +-- engine.py            # runs the rules over stored events
 |   |
 |   +-- report/
 |   |   +-- summary.py
@@ -224,18 +225,30 @@ Validation covers threshold ranges, severity names, WinRM port range and auth me
 - `parse/linux.py` turns `auth.log` text into Events: SSH logins and sudo authentication failures. Sudo command execution stays a raw count, not an Event — it has no success/failure outcome to model.
 - `parse/windows.py` reads named `EventData` fields from Windows Event XML. `TargetUserName` means the same thing on a 4624 and a 4625, so there is no per-event-ID branch in the account-extraction path — the v1.0/v1.1 anchoring bug's entire class doesn't exist here.
 
-### Analysis
-- `detect/linux.py` and `detect/windows.py` read events from the database; neither touches a raw log line.
-- Thresholds apply to a burst: activity with no pause longer than `detection.burst_gap_minutes` (ADR 0005).
-- Thresholds come from configuration. Matched events are logged at DEBUG, so findings are visible at default verbosity and evidence is available with `--verbose`.
+### Detection
+```text
+ rules/definitions/*.yml        your rules (rules.directory)
+            |                              |
+            +--------------+---------------+
+                           |
+                           v
+              Loader <---- rules.overrides (config.yaml)
+              validates every rule, or stops
+                           |
+                           v
+ stored events ----> Rule engine ----> alerts
+                       threshold
+                       sequence
+```
 
-### Correlation
-- `detect/correlate.py` finds successful logins preceded by enough failures within the window, on either platform.
-- Failures are in time order, so each success's window is found by binary search and only the failures inside it are compared (D11).
-- Matches for one account and source whose time spans overlap become one alert.
+- **The loader** (`rules/loader.py`) applies overrides and validates. If any rule is invalid, nothing runs.
+- **The engine** (`detect/engine.py`) evaluates each rule over the stored events. Evaluation is a pure function of a rule and a list of events, so rules can be tested without a database.
+- A **threshold** rule counts events, or different values of one field, within a burst: activity with no pause longer than the rule's gap (ADR 0005). It can also require the burst to last a minimum time.
+- A **sequence** rule finds enough events of one kind followed by another within a time limit. The window is found by binary search, so only events inside it are compared (D11). Results for one entity that overlap in time become one alert.
+- What a rule can say is limited on purpose (ADR 0001, ADR 0006).
 
 ### Alerting
-- `detect/alerting.py` records alerts from every detector. An alert overlapping a stored one with the same rule and entity updates it; otherwise it is new (D3).
+- The engine records the alerts from every rule. An alert overlapping a stored one with the same rule and entity updates it; otherwise it is new (D3).
 - Updates only widen an alert, so deleting old events never changes what was reported.
 - `homesoc alerts` and `report/summary.py` present them.
 
@@ -262,22 +275,21 @@ Validation covers threshold ranges, severity names, WinRM port range and auth me
 
 ## 6. Current Detection Coverage
 
-### Linux
-- Multiple failed login attempts
-- Brute-force activity by source IP
-- Successful SSH/login activity
-- Sudo authentication failures
-- Sudo command execution
+### Rules
 
-### Windows
-- Successful logons — Event ID 4624
-- Failed logons — Event ID 4625
-- Privileged logons — Event ID 4672
-- Repeated failed logins by account
-
-### Correlation
-- Multiple authentication failures followed by a successful login
-- One alert per account, source and period of activity
+| Rule | Severity | Technique | Fires on |
+|---|---|---|---|
+| `linux-failed-logins` | MEDIUM | T1110 | 5 failed SSH logins on one host |
+| `linux-brute-force-source` | HIGH | T1110.001 | 5 failed SSH logins from one address |
+| `linux-password-spray` | HIGH | T1110.003 | 5 different accounts tried from one address |
+| `linux-slow-brute-force` | MEDIUM | T1110.001 | 10 failures from one address, going on for 12 hours |
+| `linux-sudo-failure` | MEDIUM | T1548.003 | 1 failed sudo password |
+| `windows-failed-logons` | MEDIUM | T1110 | 5 failed logons on one host |
+| `windows-failed-logons-account` | MEDIUM | T1110.001 | 3 failed logons for one account |
+| `windows-password-spray` | HIGH | T1110.003 | 5 different accounts tried from one address |
+| `windows-slow-brute-force` | MEDIUM | T1110.001 | 10 failures for one account, going on for 12 hours |
+| `windows-rdp-public-source` | HIGH | T1133 | 1 remote desktop logon from an internet address |
+| `correlated-failures-then-success` | CRITICAL | T1110 | 3 failures, then a success within 5 minutes |
 
 ### Incident Reporting
 - Structured, analyst-readable case records generated from alerts
@@ -311,8 +323,9 @@ Validation covers threshold ranges, severity names, WinRM port range and auth me
 | Documentation | Complete |
 | Stage 1 — package, configuration, shared library (v1.1) | Complete |
 | Stage 2 — event schema, parsers, Windows collection redesign (v1.2) | Complete |
-| **Stage 3 — SQLite datastore (v1.3)** | **Complete** |
-| Stage 4 — YAML rule engine | Planned |
+| Stage 3 — SQLite datastore (v1.3) | Complete |
+| **Stage 4 — YAML rule engine (v1.4)** | **Complete** |
+| Stage 5 — test suite and CI | Planned |
 
 ## 8. Attack Scenario Testing Summary
 
