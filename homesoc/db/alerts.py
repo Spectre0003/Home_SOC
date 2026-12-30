@@ -13,7 +13,6 @@ from typing import Dict, List, NamedTuple, Optional, Tuple
 
 from homesoc.db import timefmt
 
-
 CREATED = "created"
 UPDATED = "updated"
 UNCHANGED = "unchanged"

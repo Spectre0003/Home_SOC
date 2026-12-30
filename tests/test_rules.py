@@ -14,7 +14,6 @@ from homesoc.parse.event import Event
 from homesoc.rules import loader
 from homesoc.rules.loader import RuleError, parse_rule
 
-
 THRESHOLD = {
     "id": "a-rule",
     "title": "A rule",

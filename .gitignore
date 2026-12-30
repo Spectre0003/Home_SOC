@@ -24,3 +24,6 @@ backups/
 
 logs/windows_watermark.json
 *.tar.gz
+
+# Test coverage data
+.coverage

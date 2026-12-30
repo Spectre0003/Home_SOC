@@ -7,13 +7,13 @@ import unittest
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 
+from test_ingest import PipelineTestCase, accepted, failed, win
+
 from homesoc.db import alerts as alert_store
 from homesoc.db import open_database
 from homesoc.detect import engine
 from homesoc.parse.event import Event
 from homesoc.rules import loader
-from test_ingest import PipelineTestCase, accepted, failed, win
-
 
 SUDO_FAILURE = (
     "2026-11-04T10:00:30.000000+00:00 soc sudo: pam_unix(sudo:auth): "

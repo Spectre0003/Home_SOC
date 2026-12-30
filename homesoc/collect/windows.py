@@ -46,8 +46,8 @@ from __future__ import annotations
 import re
 from contextlib import closing
 from datetime import datetime
-from typing import List, Optional
 from pathlib import Path
+from typing import List, Optional
 
 from homesoc.common.log import get_logger
 from homesoc.db import open_database, state

@@ -5,13 +5,13 @@ from __future__ import annotations
 import unittest
 from datetime import timedelta
 
+from test_alerts import T0, event
+from test_rules import RuleTestCase
+
 from homesoc.common.patterns import scope_of
 from homesoc.detect import engine
 from homesoc.parse.event import Event
 from homesoc.rules import loader
-from test_alerts import T0, event
-from test_rules import RuleTestCase
-
 
 HOUR = 3600
 

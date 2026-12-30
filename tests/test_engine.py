@@ -8,6 +8,9 @@ from contextlib import closing
 from pathlib import Path
 
 import yaml
+from test_alerts import at, event
+from test_ingest import PipelineTestCase
+from test_rules import SEQUENCE, build
 
 from homesoc.cli import main
 from homesoc.common.log import reset_logging
@@ -16,9 +19,6 @@ from homesoc.db import migrate, open_database
 from homesoc.db.connection import connect
 from homesoc.detect import engine
 from homesoc.rules.loader import RuleError
-from test_alerts import at, event
-from test_ingest import PipelineTestCase
-from test_rules import SEQUENCE, build
 
 
 class EvaluateTests(unittest.TestCase):

@@ -10,7 +10,7 @@ by visibility. Every stage ends with a version bump, a `README.md` update, an
 | 2 | v1.2 | Event schema, parser layer, Windows collection redesign | Complete |
 | 3 | v1.3 | SQLite datastore | Complete |
 | 4 | v1.4 | Detections as data (YAML rule engine) | Complete |
-| 5 | v1.5 | Test suite + CI | |
+| 5 | v1.5 | Test suite + CI | Complete |
 | 6 | v1.6 | Enrichment, ATT&CK mapping, risk scoring | |
 | 7 | v1.7 | Incident lifecycle + analyst CLI | |
 | 8 | v1.8 | Continuous ingestion + notifications | |
@@ -40,6 +40,8 @@ structurally eliminates it, so none of them get lost in the refactor.
 | D12 | Windows parsing regexes the *rendered English message text*. It breaks on any non-English system locale, and it depends on `Message :` block boundaries that the event's own content can imitate | **Fixed — Stage 2**, by reading named XML fields; the anchoring bug's entire class no longer exists, not just better-anchored |
 | D13 | The Windows endpoint holds an SSH key with shell-capable access to the SOC server, so compromising the monitored host gets you the monitoring host | **Fixed — Stage 2** — collection is SOC-initiated over WinRM; the endpoint holds no credential for the SOC |
 | D14 | *(found live during Stage 2 verification, not anticipated)* The correlator evaluates every qualifying successful login independently; several successes from one real session (e.g. quick SSH reconnects) each raise their own near-identical alert instead of being recognised as one entity | **Partly fixed — Stage 3**: logins after the same failures are one alert. Grouping alerts from different rules is Stage 7 |
+| D15 | *(found while writing the Stage 5 tests)* The Linux parser matched phrases anywhere in a line, including in the username an attacker chose, so log entries could be forged | **Fixed — Stage 5**, by parsing lines structurally |
+| D16 | *(found while testing the spray rule)* rsyslog's `message repeated N times` counted as one event | **Fixed — Stage 5**, with one event per repeat |
 
 ---
 
@@ -295,6 +297,13 @@ coverage on `homesoc/parse/` and `homesoc/detect/` is above 80%.
 
 **Docs:** README gains Testing and Contributing sections plus the CI badge;
 architecture.md gains a short section on the fixture corpus and what each fixture proves.
+
+**As built:**
+- Tests use the standard library's `unittest`, so running them needs nothing extra.
+- There is no `black` check. Ruff covers likely mistakes and import order.
+- One script, `scripts/check.sh`, replaces pre-commit hooks and is what CI runs. It can
+  be linked as a git hook.
+- The log samples are handwritten, not sanitized real logs.
 
 ---
 

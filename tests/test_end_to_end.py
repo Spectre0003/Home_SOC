@@ -14,11 +14,12 @@ import sys
 import unittest
 from contextlib import closing
 
+from test_ingest import PipelineTestCase
+from test_parsers import FIXTURES, sample
+
 from homesoc.db import open_database
 from homesoc.report import dashboard, incidents
 from homesoc.respond import actions
-from test_ingest import PipelineTestCase
-from test_parsers import FIXTURES, sample
 
 EXPECTED = FIXTURES / "expected.json"
 

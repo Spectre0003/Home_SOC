@@ -11,12 +11,12 @@ from pathlib import Path
 from unittest import mock
 
 import yaml
+from test_parsers import FIXTURES
 
 from homesoc.cli import main
 from homesoc.collect import linux as linux_collector
 from homesoc.common.config import DEFAULTS, Config, ConfigError
 from homesoc.common.log import reset_logging
-from test_parsers import FIXTURES
 
 
 class CommandTestCase(unittest.TestCase):

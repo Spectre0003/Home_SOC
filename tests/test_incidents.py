@@ -6,12 +6,13 @@ import sqlite3
 import unittest
 from contextlib import closing
 
+from test_alerts import at
+from test_ingest import PipelineTestCase, accepted, failed
+
 from homesoc.db import incidents as incident_store
 from homesoc.db import open_database
 from homesoc.report import dashboard, incidents, summary
 from homesoc.respond import actions
-from test_alerts import at
-from test_ingest import PipelineTestCase, accepted, failed
 
 
 class ReportTestCase(PipelineTestCase):

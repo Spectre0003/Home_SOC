@@ -21,7 +21,6 @@ from homesoc.parse.event import (
     compute_event_id,
 )
 
-
 OBSERVED_SUDO_COMMAND = "sudo_command"
 OBSERVED_PRIVILEGED_LOGON = "privileged_logon"
 

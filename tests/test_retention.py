@@ -6,15 +6,15 @@ import unittest
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 
+from test_alerts import at
+from test_ingest import SUDO, PipelineTestCase, accepted, win
+
 from homesoc import retention
 from homesoc.db import alerts as alert_store
 from homesoc.db import incidents as incident_store
 from homesoc.db import open_database
 from homesoc.report import incidents
 from homesoc.respond import actions
-from test_alerts import at
-from test_ingest import SUDO, PipelineTestCase, accepted, win
-
 
 NAME = "auth_2026-11-04_12-00-00.log"
 

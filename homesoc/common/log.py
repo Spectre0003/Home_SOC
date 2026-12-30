@@ -28,7 +28,6 @@ import sys
 from logging.handlers import RotatingFileHandler
 from typing import Optional
 
-
 CONSOLE_FORMAT = "%(message)s"
 
 FILE_FORMAT = "%(asctime)s %(levelname)-8s %(name)-28s %(message)s"

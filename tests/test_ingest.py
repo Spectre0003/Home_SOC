@@ -19,7 +19,6 @@ from homesoc.db import events as event_store
 from homesoc.db import open_database, state
 from homesoc.detect import engine
 
-
 NS = "http://schemas.microsoft.com/win/2004/08/events/event"
 
 HOST = "192.0.2.10"

@@ -4,9 +4,9 @@
 
 The Home SOC has completed its full pipeline — collection, analysis, detection, correlation, alerting, incident reporting, automated response, dashboard, and end-to-end attack scenario testing against both Linux and Windows targets.
 
-v1.1 restructured that pipeline into an installable Python package with external configuration, shared libraries, structured logging, and a single CLI. v1.2 replaced regex-scraped log lines with a normalized event schema and real parsers for both platforms, and replaced the manual, push-based Windows collector with an automated WinRM pull. Both were verified against real Linux and Windows data — the Windows side required a live diagnosis and fix of a genuine output-corruption bug, documented in ADR 0003. v1.3 replaced the flat files that held alerts, incidents, actions and state with a SQLite database. v1.4 replaced the hardcoded detectors with a rule engine and a set of YAML rules.
+v1.1 restructured that pipeline into an installable Python package with external configuration, shared libraries, structured logging, and a single CLI. v1.2 replaced regex-scraped log lines with a normalized event schema and real parsers for both platforms, and replaced the manual, push-based Windows collector with an automated WinRM pull. Both were verified against real Linux and Windows data — the Windows side required a live diagnosis and fix of a genuine output-corruption bug, documented in ADR 0003. v1.3 replaced the flat files that held alerts, incidents, actions and state with a SQLite database. v1.4 replaced the hardcoded detectors with a rule engine and a set of YAML rules. v1.5 added continuous integration and a structural log parser.
 
-**Current phase:** v1.4 complete. Stage 5 (test suite and CI) is next. See `ROADMAP.md`.
+**Current phase:** v1.5 complete. Stage 6 (enrichment and risk scoring) is next. See `ROADMAP.md`.
 
 ## 2. Architecture
 
@@ -159,8 +159,12 @@ homesoc/
 |   +-- respond/
 |       +-- actions.py
 |
-+-- tests/
-+-- scripts/run_soc.sh           # wrapper around `homesoc run`
++-- tests/                       # unit and end-to-end tests
+|   +-- fixtures/                # log samples and the expected result
++-- scripts/
+|   +-- check.sh                 # every check CI runs
+|   +-- run_soc.sh               # wrapper around `homesoc run`
++-- .github/workflows/ci.yml
 +-- docs/decisions/              # architecture decision records
 +-- config.example.yaml
 +-- pyproject.toml
@@ -222,7 +226,8 @@ Validation covers threshold ranges, severity names, WinRM port range and auth me
 
 ### Parsing
 - `parse/event.py` defines the normalized `Event` schema (ECS-style grouping) every parser produces, the database stores, and every detector consumes.
-- `parse/linux.py` turns `auth.log` text into Events: SSH logins and sudo authentication failures. Sudo command execution stays a raw count, not an Event — it has no success/failure outcome to model.
+- `parse/linux.py` turns `auth.log` text into Events: SSH logins and sudo authentication failures. Sudo command execution stays a count, not an Event.
+- **Log content is untrusted.** The account name in a line comes from whoever is connecting. Lines are split by structure and messages matched whole, so an account name cannot pass as a different message, address or time (D15).
 - `parse/windows.py` reads named `EventData` fields from Windows Event XML. `TargetUserName` means the same thing on a 4624 and a 4625, so there is no per-event-ID branch in the account-extraction path — the v1.0/v1.1 anchoring bug's entire class doesn't exist here.
 
 ### Detection
@@ -324,8 +329,9 @@ Validation covers threshold ranges, severity names, WinRM port range and auth me
 | Stage 1 — package, configuration, shared library (v1.1) | Complete |
 | Stage 2 — event schema, parsers, Windows collection redesign (v1.2) | Complete |
 | Stage 3 — SQLite datastore (v1.3) | Complete |
-| **Stage 4 — YAML rule engine (v1.4)** | **Complete** |
-| Stage 5 — test suite and CI | Planned |
+| Stage 4 — YAML rule engine (v1.4) | Complete |
+| **Stage 5 — test suite and CI (v1.5)** | **Complete** |
+| Stage 6 — enrichment and risk scoring | Planned |
 
 ## 8. Attack Scenario Testing Summary
 
@@ -346,3 +352,22 @@ Resolved in v1.1: D5 (syslog timestamp formats), D6 (hardcoded timezone), D7 (al
 Resolved in v1.2: D1 (duplicate counting from overlapping collections, via line-level deduplication — verified against 7 overlapping copies of one real attack), D2 (correlation re-firing, resolved as a direct consequence of fixing D1 rather than needing its own change), D10 (Windows collector now incremental via a persisted watermark), D12 (account extraction reads named XML fields; the anchoring bug's entire class is structurally impossible now, not better-anchored), D13 (the Windows endpoint holds no credential for the SOC; collection is SOC-initiated per ADR 0002).
 
 Resolved in v1.3: D3 (repeated alerts, via one stored alert per finding), D4 (repeated incidents, via one incident per alert), D11 (quadratic correlation, via a windowed search).
+
+Resolved in v1.5: D15 (forged log entries through the account name, via structural parsing), D16 (repeated messages counted once, via one event per repeat).
+
+## 10. Test Samples
+
+Each file in `tests/fixtures/` exists to prove something:
+
+| Sample | Proves |
+|---|---|
+| `linux_normal.log` | An ordinary day raises no alerts |
+| `linux_attacks.log` | Brute force, password spraying and slow brute force are each found |
+| `linux_syslog.log` | The older timestamp format is read, and an impossible date is skipped |
+| `linux_repeated.log` | Shortened messages are counted in full |
+| `linux_hostile.log` | Account names that imitate log entries are not believed |
+| `windows_attacks.log` | The target account is read, not the subject; remote desktop from outside is found |
+| `windows_damaged.log` | Damaged records are skipped without losing the good ones around them |
+| `expected.json` | The complete result for both attack samples |
+
+The samples are handwritten, with invented accounts and addresses.

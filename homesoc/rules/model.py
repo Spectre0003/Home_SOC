@@ -29,7 +29,6 @@ from homesoc.common.patterns import scope_of
 from homesoc.common.severity import Severity
 from homesoc.parse.event import Event
 
-
 TYPE_THRESHOLD = "threshold"
 TYPE_SEQUENCE = "sequence"
 

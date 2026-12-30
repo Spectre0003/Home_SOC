@@ -12,7 +12,6 @@ from typing import List
 
 from homesoc.db import timefmt
 
-
 _INCIDENTS = (
     "SELECT i.id, i.status, i.created_at, a.title, a.severity, a.platform, "
     "a.user_name, a.source_ip, a.event_count, a.message, a.window_start, "

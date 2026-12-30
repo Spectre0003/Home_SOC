@@ -3,6 +3,38 @@
 All notable changes to this project are documented here.
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.5.0] - 2026-12-30
+
+Stage 5 of the v2.0 roadmap: every check runs on every push. Writing the tests also
+uncovered a way to forge log entries.
+
+### Security
+- **D15** — text in the username of a login attempt was read as part of the log.
+  Without a password, an attacker could record a successful login for any account
+  and address, hide their own address, or invent a sudo failure
+
+### Added
+- GitHub Actions: linting, rule validation and tests on Python 3.9, 3.12 and 3.14,
+  and a check of the installed package
+- `scripts/check.sh`, which runs the same checks locally
+- Log samples in `tests/fixtures/`, and a test of the whole pipeline against a stored
+  result
+- Tests for the parsers, Linux collection, the command line and configuration
+- SSH logins by keyboard-interactive, and IPv6 source addresses
+
+### Fixed
+- **D16** — `message repeated 4 times` counted as one failure
+- An unusual line-break character in a Windows account name hid the event
+- Text in a sudo command could count as a sudo failure
+- Fractions of a second in some Linux timestamps were not readable before Python 3.11
+
+### Changed
+- `python -m unittest` replaces the unused pytest and black dependencies
+
+### Migration
+- Nothing to do. Events already stored are not parsed again, so any that were read
+  wrongly stay as they are
+
 ## [1.4.0] - 2026-12-30
 
 Stage 4 of the v2.0 roadmap: detections are data. Each one is a YAML file, and one
@@ -182,7 +214,7 @@ Carried forward deliberately; see `architecture.md` section 9 and `ROADMAP.md`.
   independently; several successes from one real session (e.g. a few quick SSH
   reconnects) each raise their own, textually near-identical alert instead of
   being recognised as one entity. Observed live: three alerts for one evening's
-  legitimate reconnect activity. Alert-to-incident grouping is Stage 7's job
+  logins from one address. Alert-to-incident grouping is Stage 7's job
 
 ### Migration note
 The correlation fingerprint scheme changed (see Changed, above). Any correlation

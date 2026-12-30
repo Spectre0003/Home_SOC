@@ -1,10 +1,12 @@
 # Home SOC
 
+[![CI](https://github.com/Spectre0003/Home_SOC/actions/workflows/ci.yml/badge.svg)](https://github.com/Spectre0003/Home_SOC/actions/workflows/ci.yml)
+
 A small, custom Security Operations Center (SOC) lab built to learn and demonstrate practical security monitoring, log analysis, detection, event correlation, alerting, and incident reporting.
 
 ## Current Progress
 
-v1.0 completed the core SOC detection and reporting pipeline. v1.1 restructured that pipeline into an installable, configurable Python package. v1.2 replaced regex-scraped log lines with a normalized event schema and real parsers, and replaced the manual Windows collection script with an automated WinRM pull — verified against real Linux and Windows data, including a live diagnosis and fix of a genuine data-corruption bug. v1.3 moved everything the pipeline remembers into a SQLite database, so each finding is recorded once however often the pipeline runs. v1.4 moved the detections out of Python into rule files, so adding a detection means adding a file.
+v1.0 completed the core SOC detection and reporting pipeline. v1.1 restructured that pipeline into an installable, configurable Python package. v1.2 replaced regex-scraped log lines with a normalized event schema and real parsers, and replaced the manual Windows collection script with an automated WinRM pull — verified against real Linux and Windows data, including a live diagnosis and fix of a genuine data-corruption bug. v1.3 moved everything the pipeline remembers into a SQLite database, so each finding is recorded once however often the pipeline runs. v1.4 moved the detections out of Python into rule files, so adding a detection means adding a file. v1.5 runs every check automatically on each push, and closed a hole that let an attacker forge log entries through the username they tried.
 
 - Linux log collection
 - Linux authentication and sudo analysis
@@ -21,9 +23,10 @@ v1.0 completed the core SOC detection and reporting pipeline. v1.1 restructured 
 - Installable package with external configuration and a single CLI (v1.1)
 - Normalized event schema, real parsers, and automated Windows collection (v1.2)
 - SQLite datastore with migrations, backups and retention (v1.3)
-- **Detections as YAML rules, mapped to MITRE ATT&CK (v1.4)**
+- Detections as YAML rules, mapped to MITRE ATT&CK (v1.4)
+- **Test suite with log samples, run by CI on every push (v1.5)**
 
-**Current stage:** v1.4 complete. See `ROADMAP.md` for the ten-stage plan through v2.0.
+**Current stage:** v1.5 complete. See `ROADMAP.md` for the ten-stage plan through v2.0.
 
 ## Installation
 
@@ -220,8 +223,12 @@ homesoc/
 |   +-- respond/
 |       +-- actions.py
 |
-+-- tests/
-+-- scripts/run_soc.sh           # wrapper around `homesoc run`
++-- tests/                       # unit and end-to-end tests
+|   +-- fixtures/                # log samples and the expected result
++-- scripts/
+|   +-- check.sh                 # every check CI runs
+|   +-- run_soc.sh               # wrapper around `homesoc run`
++-- .github/workflows/ci.yml
 +-- docs/decisions/              # architecture decision records
 +-- config.example.yaml
 +-- pyproject.toml
@@ -377,7 +384,7 @@ Loads, merges, and validates configuration; resolves and expands all paths; expo
 The ordered severity levels. Which severity an alert has is set by its rule, not worked out from its message text as it was before v1.3.
 
 ### `homesoc/common/patterns.py`
-Linux log regexes and field extraction (timestamp formats, hostname, sudo field parsing, IPv4 validation). The rendered-text Windows parsing this module carried through Stage 1 — the account anchoring, the timezone conversion — was removed in v1.2 once `homesoc.parse.windows` made it dead code; confirmed via a full-codebase search for callers before deletion.
+Takes a Linux log line apart into time, host, process and message, and validates network addresses.
 
 ### `homesoc/common/log.py`
 Console output plus a rotating run log. The console honours `--verbose` / `--quiet`; the file always records DEBUG, because the run you need detail from is the one that already happened.
@@ -395,7 +402,7 @@ Implements `homesoc db prune`, described under Database.
 The normalized event schema every parser produces and every detector consumes. Grouped like Elastic Common Schema (`event.category`/`action`/`outcome`, `user.name`, `source.ip`) via nested dataclasses. `event_id` is a content-only hash of the raw line or XML document — not the source filename, not a line offset — which is what lets identical events collected in overlapping files collapse to one rather than being counted per copy.
 
 ### `homesoc/parse/linux.py`
-Turns raw `auth.log` text into `Event` objects: SSH logins (`Failed password` / `Accepted password` / `Accepted publickey`) and sudo authentication failures. Sudo *command execution* is deliberately not modelled as an Event — it's an audit record, not an authentication outcome — and stays a separate informational count.
+Turns `auth.log` text into `Event` objects: SSH logins and sudo authentication failures. A message is matched as a whole, only if it came from the right program. The account name in it was chosen by whoever tried to log in, so nothing inside it is believed, however much it looks like a log entry. A line that rsyslog shortened to `message repeated 4 times` becomes four events. Sudo *command execution* is not an Event — it's an audit record, not an authentication outcome — and stays a separate count.
 
 ### `homesoc/parse/windows.py`
 Reads named `EventData` fields (`TargetUserName`, `IpAddress`, `LogonType`, `Status`, `SubStatus`) from Windows Event XML instead of rendered message text. `TargetUserName` means the same thing on a 4624 and a 4625, so there is no per-event-ID branching to get the account right — the Phase 14 anchoring bug's entire class is structurally impossible here, not better-anchored.
@@ -483,7 +490,8 @@ homesoc -c /tmp/test.yaml run   # run against an isolated config
 | Normalized event schema, parsers, WinRM collection (v1.2) | Complete |
 | SQLite datastore (v1.3) | Complete |
 | YAML rule engine (v1.4) | Complete |
-| Full test suite and CI (v1.5) | Planned |
+| Full test suite and CI (v1.5) | Complete |
+| Enrichment and risk scoring (v1.6) | Planned |
 
 ## Testing & Validation
 
@@ -521,13 +529,7 @@ Both bugs were found and fixed live against the real lab, in the order the evide
 
 ### v1.3 verification
 
-Unit tests, 78 at the time, cover the datastore, ingest, alerting, incidents and retention. Run them with:
-
-```bash
-python -m unittest discover -s tests
-```
-
-Beyond those:
+Unit tests were added for the datastore, ingest, alerting, incidents and retention. Beyond those:
 
 - **Same detections from the same logs.** When storage changed, v1.2 and the new code were run on identical generated logs. Event counts and threshold alerts matched, and all 143 correlations v1.2 had reported were recognised as already known. Alert grouping changed afterwards, deliberately (ADR 0005).
 - **On the real deployment.** 35 collected files became 317 distinct events. The Windows collector carried its position over from the old watermark file and resumed there, fetching the 137 events added since. 98 alert lines and 91 incidents from v1.2 became 4 alerts and 4 incidents, and a second run added none.
@@ -537,7 +539,33 @@ Beyond those:
 
 The rule engine replaced all of the detection code, so it was compared with v1.3 on five sets of random logs. Both raised the same 1,385 alerts, identical in time, count and wording. A v1.3 database was then upgraded, and every alert in it was recognised as already known.
 
-The five new rules have tests for firing, for staying quiet just below their threshold, and for not firing on activity that belongs to another rule. They have not yet been tested with a real attack in the lab.
+The five new rules have tests for firing, for staying quiet just below their threshold, and for not firing on activity that belongs to another rule. The Linux password spraying rule was then confirmed in the lab: Hydra tried one password on six accounts, and the pipeline raised that alert along with the two general brute-force ones. The other four have not been tested with a real attack.
+
+### v1.5 verification
+
+**Bug found:** the Linux parser looked for phrases such as `Accepted password for` anywhere in a line. An attacker chooses the username they try, and sshd writes it into the log, so logging in as `Accepted password for root from 8.8.8.8` was recorded as a successful root login from that address. No password was needed. The same weakness could hide an attacker's address behind another one, or invent a sudo failure.
+
+**Fix:** a line is now taken apart by its structure, and each message must match from start to end. `tests/fixtures/linux_hostile.log` holds eight such usernames, and none of them is believed. On 12,463 ordinary events, the old and new parser gave identical results.
+
+## Testing
+
+```bash
+pip install -e ".[dev]"
+bash scripts/check.sh
+```
+
+That runs the linter, validates the detection rules, and runs the tests, which must cover at least 90% of the code. GitHub Actions runs the same script on every push and pull request, on the oldest supported Python, the version on the lab server, and the newest. It also installs the package and uses it from another folder. None of it needs the lab.
+
+To run the checks before every commit:
+
+```bash
+chmod +x scripts/check.sh
+ln -s ../../scripts/check.sh .git/hooks/pre-commit
+```
+
+One test runs the whole pipeline over the attack samples in `tests/fixtures/` and compares the alerts and incidents with `expected.json`. If you change a rule on purpose, `python tests/test_end_to_end.py --update` stores the new result. Read the difference before committing it.
+
+A new detection needs a test that it fires, and a test that it stays quiet just below its threshold. `tests/test_detections.py` has examples.
 
 ## Known Limitations / Future Work
 
@@ -549,7 +577,7 @@ This is a learning/portfolio SOC, not a production system. Known gaps, by design
 - **Response actions are simulated, log-only.** Nothing is wired to a firewall or other enforcement point — a deliberate boundary, not an oversight.
 - **A failed Windows collection doesn't fail the run.** It is logged as an error, but `homesoc run` still reports "Pipeline complete" if Linux collection worked. (Stage 8)
 - **Retention isn't automatic.** `homesoc db prune` has to be run by hand or scheduled. (Stage 8)
-- **Tests don't run automatically,** and the parsers and Linux collector have little coverage of their own. (Stage 5)
+- **The log samples are handwritten.** They follow the real formats, but a real log could still hold something they do not.
 - **Detection is rule-based, not behavioral or ML-driven.** Rules like "5 failed logins" are simple by design — intentional for a learning project, but worth stating plainly.
 - **Password spraying from many addresses goes unseen as such.** The spraying rules look at one source address at a time.
 - **Some Windows failed logons have no source address,** so the Windows spraying rule cannot count them.

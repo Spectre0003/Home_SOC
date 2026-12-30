@@ -32,7 +32,6 @@ from homesoc.rules.model import (
     Rule,
 )
 
-
 BUILTIN_DIR = Path(__file__).parent / "definitions"
 
 PLATFORM_ANY = "any"

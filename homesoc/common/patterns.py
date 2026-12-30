@@ -17,7 +17,6 @@ import re
 from datetime import datetime, timezone
 from typing import NamedTuple, Optional
 
-
 # =============================================
 # NETWORK
 # =============================================
