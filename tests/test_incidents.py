@@ -46,7 +46,7 @@ class IncidentTests(ReportTestCase):
         self.assertEqual(incidents.generate(self.config).created, [])
 
         with closing(open_database(self.config)) as conn:
-            rows = incident_store.recent(conn, 10)
+            rows = incident_store.riskiest(conn, 10)
 
         self.assertEqual({row["event_count"] for row in rows}, {9})
 

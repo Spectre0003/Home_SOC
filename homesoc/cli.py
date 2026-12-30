@@ -208,27 +208,40 @@ def cmd_alerts(config, args) -> int:
     from contextlib import closing
 
     from homesoc.db import alerts, open_database
+    from homesoc.enrich import scoring
 
     limit = args.limit or config.get("reporting.recent_limit")
 
     with closing(open_database(config)) as conn:
-        rows = alerts.recent(conn, limit)
+        rows = alerts.recent(conn, limit, by_risk=args.by_risk)
         total = alerts.count(conn)
 
     if not rows:
         print("No alerts recorded")
         return EXIT_OK
 
-    print(f"{len(rows)} of {total} alert(s), latest activity first (UTC):\n")
+    order = "highest risk" if args.by_risk else "latest activity"
+
+    print(f"{len(rows)} of {total} alert(s), {order} first (UTC):\n")
 
     for row in rows:
 
         start = row["window_start"][:19].replace("T", " ")
         last = row["last_event_at"][:19].replace("T", " ")
 
-        print(f"  #{row['id']:<5}{row['severity']:<9}{row['rule_id']}")
+        print(
+            f"  #{row['id']:<5}{row['severity']:<9}"
+            f"risk {row['risk']:<4}{row['rule_id']}"
+        )
         print(f"        {start}  ->  {last}")
-        print(f"        {row['message']}\n")
+        print(f"        {row['message']}")
+
+        source = config.context.asset_for_address(row["source_ip"])
+
+        if source:
+            print(f"        {row['source_ip']} is {source.label}")
+
+        print(f"        Risk: {scoring.explain(scoring.factors_of(row))}\n")
 
     return EXIT_OK
 
@@ -680,6 +693,12 @@ def build_parser() -> argparse.ArgumentParser:
                 type=int,
                 metavar="N",
                 help="How many to show (default: reporting.recent_limit)",
+            )
+
+            subparser.add_argument(
+                "--by-risk",
+                action="store_true",
+                help="Highest risk first, instead of latest",
             )
 
         if name == "rules":

@@ -15,7 +15,7 @@ from homesoc.db import timefmt
 _INCIDENTS = (
     "SELECT i.id, i.status, i.created_at, a.title, a.severity, a.platform, "
     "a.user_name, a.source_ip, a.event_count, a.message, a.window_start, "
-    "a.last_event_at FROM incidents i JOIN alerts a ON a.id = i.alert_id "
+    "a.last_event_at, a.host, a.risk, a.risk_factors FROM incidents i JOIN alerts a ON a.id = i.alert_id "
 )
 
 
@@ -76,11 +76,12 @@ def add_action(
     ).lastrowid
 
 
-def recent(conn: sqlite3.Connection, limit: int) -> List[sqlite3.Row]:
-    """The *limit* incidents with the latest activity, newest first."""
+def riskiest(conn: sqlite3.Connection, limit: int) -> List[sqlite3.Row]:
+    """The *limit* open incidents with the highest risk, then the newest."""
 
     return conn.execute(
-        _INCIDENTS + "ORDER BY a.last_event_at DESC, i.id DESC LIMIT ?",
+        _INCIDENTS + "WHERE i.status = 'open' "
+        "ORDER BY a.risk DESC, a.last_event_at DESC, i.id DESC LIMIT ?",
         (limit,),
     ).fetchall()
 

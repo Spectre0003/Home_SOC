@@ -33,6 +33,7 @@ class Alert(NamedTuple):
     source_ip: Optional[str] = None
     title: str = ""
     technique: str = ""
+    host: Optional[str] = None
 
 
 def record(conn: sqlite3.Connection, alert: Alert) -> str:
@@ -54,7 +55,7 @@ def record(conn: sqlite3.Connection, alert: Alert) -> str:
     now = timefmt.utc_now_db()
 
     row = conn.execute(
-        "SELECT id, window_start, last_event_at, event_count FROM alerts "
+        "SELECT id, window_start, last_event_at, event_count, host FROM alerts "
         "WHERE rule_id = ? AND entity_key = ? "
         "AND window_start <= ? AND last_event_at >= ? "
         "ORDER BY window_start LIMIT 1",
@@ -66,8 +67,8 @@ def record(conn: sqlite3.Connection, alert: Alert) -> str:
         conn.execute(
             "INSERT INTO alerts (rule_id, entity_key, window_start, "
             "last_event_at, severity, platform, user_name, source_ip, "
-            "event_count, message, created_at, updated_at, title, technique) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "event_count, message, created_at, updated_at, title, technique, "
+            "host) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 alert.rule_id,
                 alert.entity_key,
@@ -83,10 +84,19 @@ def record(conn: sqlite3.Connection, alert: Alert) -> str:
                 now,
                 alert.title,
                 alert.technique,
+                alert.host,
             ),
         )
 
         return CREATED
+
+    if row["host"] is None and alert.host is not None:
+
+        # Raised before v1.6, which is when the host was first kept.
+
+        conn.execute(
+            "UPDATE alerts SET host = ? WHERE id = ?", (alert.host, row["id"])
+        )
 
     grew = alert.event_count > row["event_count"]
 
@@ -98,6 +108,7 @@ def record(conn: sqlite3.Connection, alert: Alert) -> str:
         "last_event_at = max(last_event_at, ?), "
         "event_count = max(event_count, ?), "
         "message = CASE WHEN ? THEN ? ELSE message END, "
+        "host = CASE WHEN ? THEN ? ELSE host END, "
         "updated_at = ? WHERE id = ?",
         (
             start,
@@ -105,6 +116,8 @@ def record(conn: sqlite3.Connection, alert: Alert) -> str:
             alert.event_count,
             int(grew),
             alert.message,
+            int(grew),
+            alert.host,
             now,
             row["id"],
         ),
@@ -113,11 +126,38 @@ def record(conn: sqlite3.Connection, alert: Alert) -> str:
     return UPDATED
 
 
-def recent(conn: sqlite3.Connection, limit: int) -> List[sqlite3.Row]:
-    """The *limit* alerts with the latest activity, newest first."""
+def set_risk(
+    conn: sqlite3.Connection, alert_id: int, history: str, risk: int, factors: str
+) -> None:
+    """Store an alert's risk score and the facts behind it."""
+
+    conn.execute(
+        "UPDATE alerts SET source_history = ?, risk = ?, risk_factors = ? "
+        "WHERE id = ?",
+        (history, risk, factors, alert_id),
+    )
+
+
+def all_alerts(conn: sqlite3.Connection) -> List[sqlite3.Row]:
+    """Every stored alert, oldest first."""
+
+    return conn.execute("SELECT * FROM alerts ORDER BY id").fetchall()
+
+
+def recent(
+    conn: sqlite3.Connection, limit: int, by_risk: bool = False
+) -> List[sqlite3.Row]:
+    """
+    The *limit* alerts with the latest activity, newest first.
+
+    With *by_risk*, those with the highest risk instead.
+    """
+
+    order = "risk DESC, " if by_risk else ""
 
     return conn.execute(
-        "SELECT * FROM alerts ORDER BY last_event_at DESC, id DESC LIMIT ?",
+        f"SELECT * FROM alerts ORDER BY {order}last_event_at DESC, id DESC "
+        "LIMIT ?",
         (limit,),
     ).fetchall()
 

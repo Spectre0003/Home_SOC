@@ -19,6 +19,8 @@ from homesoc.common.log import get_logger
 from homesoc.db import alerts as alert_store
 from homesoc.db import incidents as incident_store
 from homesoc.db import open_database, timefmt
+from homesoc.enrich.context import Context
+from homesoc.enrich.scoring import explain, factors_of
 
 logger = get_logger(__name__)
 
@@ -59,34 +61,48 @@ def when(stamp: str) -> str:
     return stamp[:19].replace("T", " ")
 
 
-def build_ip_rows(sources: List[Tuple[str, int]]) -> str:
+def source_cell(address, context: Context) -> str:
+    """An address, with the name of the machine if it is one of yours."""
+
+    asset = context.asset_for_address(address)
+
+    if asset is None:
+        return cell(address)
+
+    return f"{cell(address)}<div class='note'>{cell(asset.label)}</div>"
+
+
+def build_ip_rows(sources: List[Tuple[str, int]], context: Context) -> str:
 
     rows = "".join(
-        f"<tr><td>{cell(ip)}</td><td>{count}</td></tr>\n"
+        f"<tr><td>{source_cell(ip, context)}</td><td>{count}</td></tr>\n"
         for ip, count in sources
     )
 
     return rows or "<tr><td colspan='2'>No source IPs recorded.</td></tr>"
 
 
-def build_incident_rows(incidents: List[sqlite3.Row]) -> str:
+def build_incident_rows(
+    incidents: List[sqlite3.Row], context: Context
+) -> str:
 
     rows = "".join(
         "<tr>"
         f"<td>{incident_store.incident_ref(row['id'])}</td>"
+        f"<td class='risk'>{row['risk']}</td>"
         f"<td>{when(row['last_event_at'])}</td>"
         f"<td><span class='badge {severity_class(row['severity'])}'>"
         f"{cell(row['severity'])}</span></td>"
-        f"<td>{cell(row['title'])}</td>"
+        f"<td>{cell(row['title'])}<div class='note'>"
+        f"{cell(explain(factors_of(row)))}</div></td>"
         f"<td>{row['event_count']}</td>"
-        f"<td>{cell(row['source_ip'])}</td>"
+        f"<td>{source_cell(row['source_ip'], context)}</td>"
         f"<td>{cell(row['user_name'])}</td>"
-        f"<td>{cell(row['status'])}</td>"
         "</tr>\n"
         for row in incidents
     )
 
-    return rows or "<tr><td colspan='8'>No incidents recorded.</td></tr>"
+    return rows or "<tr><td colspan='8'>No open incidents.</td></tr>"
 
 
 def build_action_rows(actions: List[sqlite3.Row]) -> str:
@@ -181,6 +197,8 @@ TEMPLATE = """<!DOCTYPE html>
     .sev-high     {{ background-color: #db6d2833; color: #db6d28; }}
     .sev-medium   {{ background-color: #58a6ff33; color: #58a6ff; }}
     .sev-unknown  {{ background-color: #8b949e33; color: #8b949e; }}
+    .risk {{ font-size: 18px; font-weight: bold; text-align: right; }}
+    .note {{ color: #8b949e; font-size: 12px; margin-top: 4px; }}
     footer {{
         color: #8b949e;
         margin-top: 40px;
@@ -209,9 +227,9 @@ TEMPLATE = """<!DOCTYPE html>
     {ip_rows}
 </table>
 
-<h2>Recent Incidents</h2>
+<h2>Open Incidents, Highest Risk First</h2>
 <table>
-    <tr><th>Incident ID</th><th>Last Activity</th><th>Severity</th><th>Finding</th><th>Events</th><th>Source IP</th><th>Account</th><th>Status</th></tr>
+    <tr><th>Incident ID</th><th>Risk</th><th>Last Activity</th><th>Severity</th><th>Finding</th><th>Events</th><th>Source IP</th><th>Account</th></tr>
     {incident_rows}
 </table>
 
@@ -238,7 +256,7 @@ def generate(config) -> DashboardResult:
         severities = alert_store.count_by_severity(conn)
         sources = alert_store.top_sources(conn, 10)
         statuses = incident_store.count_by_status(conn)
-        incidents = incident_store.recent(conn, limit)
+        incidents = incident_store.riskiest(conn, limit)
         actions = incident_store.recent_actions(conn, limit)
         total_actions = incident_store.count_actions(conn)
 
@@ -255,8 +273,8 @@ def generate(config) -> DashboardResult:
         total_incidents=total_incidents,
         open_incidents=open_incidents,
         total_actions=total_actions,
-        ip_rows=build_ip_rows(sources),
-        incident_rows=build_incident_rows(incidents),
+        ip_rows=build_ip_rows(sources, config.context),
+        incident_rows=build_incident_rows(incidents, config.context),
         action_rows=build_action_rows(actions),
     )
 

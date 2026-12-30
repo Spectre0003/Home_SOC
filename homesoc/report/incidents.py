@@ -41,8 +41,9 @@ def generate(config) -> IncidentResult:
 
         for row in opened:
             logger.info(
-                "  [%s] %s - %s",
+                "  [%s, risk %d] %s - %s",
                 row["severity"],
+                row["risk"],
                 incident_store.incident_ref(row["id"]),
                 row["title"],
             )

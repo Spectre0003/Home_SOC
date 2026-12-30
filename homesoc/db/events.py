@@ -10,10 +10,11 @@ from __future__ import annotations
 
 import sqlite3
 from datetime import datetime
-from typing import Iterable, List, NamedTuple, Optional, Sequence
+from typing import Iterable, List, NamedTuple, Optional, Sequence, Tuple
 
 from homesoc.db import timefmt
 from homesoc.parse.event import (
+    OUTCOME_SUCCESS,
     Event,
     EventInfo,
     SourceInfo,
@@ -194,3 +195,35 @@ def count_files(conn: sqlite3.Connection, platform: str) -> int:
         "SELECT COUNT(*) FROM collected_files WHERE platform = ?",
         (platform,),
     ).fetchone()[0]
+
+
+# =============================================
+# HISTORY
+# =============================================
+
+
+def oldest_time(conn: sqlite3.Connection) -> Optional[str]:
+    """When the oldest stored event happened, as stored."""
+
+    return conn.execute("SELECT MIN(timestamp) FROM events").fetchone()[0]
+
+
+def source_activity(
+    conn: sqlite3.Connection, source_ip: str, user: Optional[str], before: str
+) -> Tuple[bool, int]:
+    """
+    What *source_ip* did before a stored time.
+
+    Returns whether it was seen at all, and on how many days it logged in
+    successfully, as *user* if given.
+    """
+
+    seen, days = conn.execute(
+        "SELECT COUNT(*), COUNT(DISTINCT CASE "
+        "WHEN outcome = ? AND (? IS NULL OR user_name = ?) "
+        "THEN substr(timestamp, 1, 10) END) "
+        "FROM events WHERE source_ip = ? AND timestamp < ?",
+        (OUTCOME_SUCCESS, user, user, source_ip, before),
+    ).fetchone()
+
+    return seen > 0, days

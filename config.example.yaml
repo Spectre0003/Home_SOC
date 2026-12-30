@@ -118,6 +118,36 @@ rules:
 
 
 # ---------------------------------------------
+# ENRICHMENT
+# ---------------------------------------------
+# What you know about your network. It sets the risk score, which decides
+# what is listed first; it never hides anything.
+
+enrichment:
+
+  # Your machines. The name should be the host name that appears in its
+  # logs (list others under hosts). Everything else is optional.
+  # criticality is low, normal or high. For example:
+  #
+  #   assets:
+  #     homesoc-ubuntu:
+  #       addresses: [192.168.8.10]
+  #       role: SOC server
+  #       criticality: high
+  #     kali:
+  #       addresses: [192.168.8.20]
+  #       role: attack machine
+  assets: {}
+
+  # Accounts that can do the most damage. Upper and lower case are the same.
+  privileged_accounts: [root, administrator]
+
+  # A text file of hostile addresses or networks, one per line, with an
+  # optional reason after "#".
+  blocklist: null
+
+
+# ---------------------------------------------
 # RESPONSE
 # ---------------------------------------------
 # Which incident severities produce a simulated response action.

@@ -26,6 +26,8 @@ from typing import Any, Optional
 
 import yaml
 
+from homesoc.enrich import context
+
 # =============================================
 # ERRORS
 # =============================================
@@ -95,6 +97,13 @@ DEFAULTS: dict = {
         "directory": None,
         # Changes to individual rules, by rule ID.
         "overrides": {},
+    },
+    "enrichment": {
+        # Your machines, by name.
+        "assets": {},
+        "privileged_accounts": ["root", "administrator"],
+        # A file of addresses to treat as hostile.
+        "blocklist": None,
     },
     "response": {
         "severities": ["CRITICAL"],
@@ -180,9 +189,10 @@ def _collect_unknown_keys(
             unknown.append(dotted)
             continue
 
-        # Rule IDs, not setting names; the rule loader checks them.
+        # Names chosen by the user, not settings. They are checked by the
+        # code that reads them.
 
-        if dotted == "rules.overrides":
+        if dotted in ("rules.overrides", "enrichment.assets"):
             continue
 
         if isinstance(value, dict) and isinstance(defaults[key], dict):
@@ -491,6 +501,12 @@ class Config:
             raise ConfigError(
                 "rules.overrides must be a set of rule IDs, or {} for none"
             )
+
+        try:
+            self.context = context.read(self.get("enrichment"))
+
+        except context.ContextError as error:
+            raise ConfigError(str(error)) from error
 
         severities = self.get("response.severities")
 

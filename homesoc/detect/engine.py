@@ -23,6 +23,7 @@ from homesoc.db import alerts as alert_store
 from homesoc.db import events as event_store
 from homesoc.db import transaction
 from homesoc.db.alerts import Alert
+from homesoc.enrich import scoring
 from homesoc.ingest import current_database
 from homesoc.parse.event import PLATFORM_LINUX, PLATFORM_WINDOWS, Event
 from homesoc.rules import loader
@@ -59,8 +60,12 @@ def _text(value) -> str:
 
 
 def _alert(
-    rule: Rule, entity: Entity, start: Event, last: Event, events: int, count: int
+    rule: Rule, entity: Entity, events: List[Event], number: int, count: int
 ) -> Alert:
+    """
+    *events* in time order, *number* the ones that count as evidence, and
+    *count* what the message calls ``{count}``.
+    """
 
     values = dict(zip(rule.group_by, entity))
 
@@ -78,16 +83,18 @@ def _alert(
     return Alert(
         rule_id=rule.rule_id,
         entity_key="@".join(shown.values()),
-        window_start=start.timestamp,
-        last_event_at=last.timestamp,
+        window_start=events[0].timestamp,
+        last_event_at=events[-1].timestamp,
         severity=rule.severity.name,
         platform=rule.platform or loader.PLATFORM_ANY,
-        event_count=events,
+        event_count=number,
         message=message,
         user_name=values.get("user.name"),
         source_ip=values.get("source.ip"),
         title=rule.title,
         technique=rule.technique,
+        host=", ".join(sorted({item.host for item in events if item.host}))
+        or None,
     )
 
 
@@ -156,7 +163,7 @@ def _threshold(rule: Rule, events: List[Event]) -> List[Alert]:
 
             if count >= rule.threshold:
                 alerts.append(
-                    _alert(rule, entity, burst[0], burst[-1], len(burst), count)
+                    _alert(rule, entity, burst, len(burst), count)
                 )
 
     return alerts
@@ -255,16 +262,19 @@ def _sequence(rule: Rule, events: List[Event]) -> List[Alert]:
 
     for group in groups:
 
-        count = len({event.event_id for item in group for event in item.first})
+        before = {event.event_id: event for item in group for event in item.first}
+
+        events = [*before.values(), *(item.then for item in group)]
+
+        events.sort(key=lambda event: event.timestamp)
 
         alerts.append(
             _alert(
                 rule,
                 entity_of(rule, group[0].then),
-                group[0].first[0],
-                group[-1].then,
-                count,
-                count,
+                events,
+                len(before),
+                len(before),
             )
         )
 
@@ -379,6 +389,9 @@ def run(config, platform: Optional[str] = None) -> Outcome:
             alerts.extend(raised)
 
         outcome = record_alerts(conn, alerts)
+
+        with transaction(conn):
+            scoring.update_all(conn, config.context)
 
     logger.info(
         "%d rule(s) run. Alerts: %d new, %d updated, %d already known",
