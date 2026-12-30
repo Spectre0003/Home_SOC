@@ -1,0 +1,21 @@
+id: linux-failed-logins
+title: Multiple failed Linux login attempts
+description: >
+  Several failed SSH logins on one host, whoever they came from. Catches an
+  attack spread over many source addresses, none of which reaches the
+  per-source threshold.
+type: threshold
+platform: linux
+severity: medium
+technique: T1110
+
+match:
+  event.action: ssh_login
+  event.outcome: failure
+group_by: [host]
+threshold: 5
+gap: 60m
+
+message: "Multiple failed login attempts detected ({count} attempts)."
+false_positives:
+  - Several users mistyping passwords within the same hour

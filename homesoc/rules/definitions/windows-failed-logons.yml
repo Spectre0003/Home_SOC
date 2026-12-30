@@ -1,0 +1,19 @@
+id: windows-failed-logons
+title: Multiple failed Windows login attempts
+description: >
+  Several failed logons (event 4625) on one Windows host, across all accounts.
+type: threshold
+platform: windows
+severity: medium
+technique: T1110
+
+match:
+  event.action: windows_logon
+  event.outcome: failure
+group_by: [host]
+threshold: 5
+gap: 60m
+
+message: "Multiple Windows failed login attempts detected ({count} attempts)."
+false_positives:
+  - A service or mapped drive using an expired password

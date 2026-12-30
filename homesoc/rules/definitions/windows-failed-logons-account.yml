@@ -1,0 +1,20 @@
+id: windows-failed-logons-account
+title: Repeated failed Windows logins against a single account
+description: >
+  Repeated failed logons (event 4625) for one account name. The threshold is
+  lower than for a whole host because the attempts are aimed at one target.
+type: threshold
+platform: windows
+severity: medium
+technique: T1110.001
+
+match:
+  event.action: windows_logon
+  event.outcome: failure
+group_by: [user.name]
+threshold: 3
+gap: 60m
+
+message: "Repeated failed Windows logins detected for account {user.name} ({count} attempts)."
+false_positives:
+  - A user who has forgotten a recently changed password

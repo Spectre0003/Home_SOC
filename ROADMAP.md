@@ -4,18 +4,18 @@ Ten stages, each a step change over the previous one, ordered by dependency rath
 by visibility. Every stage ends with a version bump, a `README.md` update, an
 `architecture.md` update, and a `CHANGELOG.md` entry.
 
-| Stage | Version | Theme | Rough effort | Status |
-|---|---|---|---|---|
-| 1 | v1.1 | Package, config, shared library | 3–5 days | Complete |
-| 2 | v1.2 | Event schema, parser layer, Windows collection redesign | 6–8 days | Complete |
-| 3 | v1.3 | SQLite datastore | 4–6 days | Complete |
-| 4 | v1.4 | Detections as data (YAML rule engine) | 5–7 days | |
-| 5 | v1.5 | Test suite + CI | 4–6 days | |
-| 6 | v1.6 | Enrichment, ATT&CK mapping, risk scoring | 5–7 days | |
-| 7 | v1.7 | Incident lifecycle + analyst CLI | 5–7 days | |
-| 8 | v1.8 | Continuous ingestion + notifications | 6–8 days | |
-| 9 | v1.9 | Interactive web dashboard + metrics | 6–8 days | |
-| 10 | v2.0 | Detection validation harness + packaged release | 6–8 days | |
+| Stage | Version | Theme | Status |
+|---|---|---|---|
+| 1 | v1.1 | Package, config, shared library | Complete |
+| 2 | v1.2 | Event schema, parser layer, Windows collection redesign | Complete |
+| 3 | v1.3 | SQLite datastore | Complete |
+| 4 | v1.4 | Detections as data (YAML rule engine) | |
+| 5 | v1.5 | Test suite + CI | |
+| 6 | v1.6 | Enrichment, ATT&CK mapping, risk scoring | |
+| 7 | v1.7 | Incident lifecycle + analyst CLI | |
+| 8 | v1.8 | Continuous ingestion + notifications | |
+| 9 | v1.9 | Interactive web dashboard + metrics | |
+| 10 | v2.0 | Detection validation harness + packaged release | |
 
 ---
 

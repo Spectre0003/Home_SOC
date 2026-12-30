@@ -1,0 +1,19 @@
+id: linux-brute-force-source
+title: Brute-force login activity from a single source IP
+description: >
+  Repeated failed SSH logins from one address, against any account.
+type: threshold
+platform: linux
+severity: high
+technique: T1110.001
+
+match:
+  event.action: ssh_login
+  event.outcome: failure
+group_by: [source.ip]
+threshold: 5
+gap: 60m
+
+message: "Brute-force activity detected from {source.ip} ({count} failed login attempts)."
+false_positives:
+  - A script or client still using an old password

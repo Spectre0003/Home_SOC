@@ -1,0 +1,20 @@
+id: linux-sudo-failure
+title: Sudo authentication failure
+description: >
+  A wrong password given to sudo. One is enough, because whoever typed it
+  already has a session on the host.
+type: threshold
+platform: linux
+severity: medium
+technique: T1548.003
+
+match:
+  event.action: sudo_auth
+  event.outcome: failure
+group_by: [host]
+threshold: 1
+gap: 60m
+
+message: "Sudo authentication failure detected."
+false_positives:
+  - An administrator mistyping their password

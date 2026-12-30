@@ -1,0 +1,26 @@
+id: correlated-failures-then-success
+title: Failed logins followed by a successful login
+description: >
+  Several failed logins and then a successful one, for the same account and
+  source. This is what a brute force that worked looks like. An account or
+  address missing from an event is treated as unknown and does not rule out
+  a match.
+type: sequence
+platform: any
+severity: critical
+technique: T1110
+
+first:
+  match:
+    event.action: [ssh_login, windows_logon]
+    event.outcome: failure
+  at_least: 3
+then:
+  event.action: [ssh_login, windows_logon]
+  event.outcome: success
+within: 5m
+group_by: [user.name, source.ip]
+
+message: "Authentication attack pattern detected: {count} failed login attempts followed by a successful login for account {user.name} from {source.ip}."
+false_positives:
+  - Someone mistyping their own password before getting it right

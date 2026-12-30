@@ -298,6 +298,51 @@ def cmd_dashboard(config, args) -> int:
     return EXIT_OK
 
 
+def cmd_rules(config, args) -> int:
+    """List the detection rules, or check rule files."""
+
+    from pathlib import Path
+
+    from homesoc.rules import loader
+
+    paths = [Path(name) for name in getattr(args, "files", [])]
+
+    try:
+        rules = loader.load_files(paths) if paths else loader.load_builtin()
+
+    except loader.RuleError as error:
+
+        for problem in error.problems:
+            print(f"  {problem}")
+
+        logger.error("%d problem(s) found", len(error.problems))
+
+        return EXIT_FAILED
+
+    if args.rules_command == "check":
+        print(f"{len(rules)} rule(s) valid")
+        return EXIT_OK
+
+    for rule in rules:
+
+        state = "" if rule.enabled else "  (disabled)"
+
+        print(
+            f"  {rule.rule_id:<34}{rule.severity.name:<10}"
+            f"{rule.platform or 'any':<9}{rule.technique:<11}{state}".rstrip()
+        )
+        print(f"      {rule.title}")
+
+    techniques = {rule.technique for rule in rules if rule.enabled}
+
+    print(
+        f"\n{len(rules)} rule(s), covering "
+        f"{len(techniques)} ATT&CK technique(s)"
+    )
+
+    return EXIT_OK
+
+
 def _format_bytes(size: int) -> str:
 
     if size < 1024:
@@ -554,6 +599,7 @@ COMMANDS = {
     "incidents": (cmd_incidents, "Open an incident for each new alert"),
     "respond": (cmd_respond, "Generate simulated response actions"),
     "dashboard": (cmd_dashboard, "Regenerate the static HTML dashboard"),
+    "rules": (cmd_rules, "List or check the detection rules"),
     "db": (cmd_db, "Manage the SQLite datastore (migrate, stats, prune, ...)"),
     "run": (cmd_run, "Run the full pipeline"),
 }
@@ -643,6 +689,22 @@ def build_parser() -> argparse.ArgumentParser:
                 metavar="N",
                 help="How many to show (default: reporting.recent_limit)",
             )
+
+        if name == "rules":
+
+            rules_sub = subparser.add_subparsers(
+                dest="rules_command", metavar="ACTION", required=True
+            )
+
+            rules_sub.add_parser(
+                "list", parents=[common], help="Show every rule"
+            )
+
+            rules_sub.add_parser(
+                "check",
+                parents=[common],
+                help="Validate rule files (default: the built-in ones)",
+            ).add_argument("files", nargs="*", metavar="FILE")
 
         if name == "db":
 
