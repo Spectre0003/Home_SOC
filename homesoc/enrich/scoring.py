@@ -106,7 +106,11 @@ def source_history(conn: sqlite3.Connection, alert: Mapping) -> str:
 
 
 def is_repeat_source(alert: Mapping, others: List[Mapping]) -> bool:
-    """Whether the alert's source was behind an earlier, serious alert."""
+    """
+    Whether the alert's source was behind an earlier, serious alert.
+
+    Alerts judged to be false positives are not held against it.
+    """
 
     if alert["source_ip"] is None:
         return False
@@ -118,6 +122,7 @@ def is_repeat_source(alert: Mapping, others: List[Mapping]) -> bool:
     return any(
         other["source_ip"] == alert["source_ip"]
         and other["severity"] in SERIOUS
+        and other["resolution"] != "false_positive"
         and other["last_event_at"] < limit
         for other in others
     )

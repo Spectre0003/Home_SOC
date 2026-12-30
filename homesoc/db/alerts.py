@@ -147,9 +147,17 @@ def set_risk(
 
 
 def all_alerts(conn: sqlite3.Connection) -> List[sqlite3.Row]:
-    """Every stored alert, oldest first."""
+    """
+    Every stored alert, oldest first.
 
-    return conn.execute("SELECT * FROM alerts ORDER BY id").fetchall()
+    Includes the ``resolution`` of its incident, None while it has none.
+    """
+
+    return conn.execute(
+        "SELECT a.*, i.resolution FROM alerts a "
+        "LEFT JOIN incident_alerts ia ON ia.alert_id = a.id "
+        "LEFT JOIN incidents i ON i.id = ia.incident_id ORDER BY a.id"
+    ).fetchall()
 
 
 def recent(

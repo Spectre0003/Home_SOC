@@ -159,6 +159,14 @@ class CommandTests(CommandTestCase):
         self.assertIn("Events", self.homesoc("incident", "show", "INC-00001"))
         self.assertIn("No incident", self.homesoc("incident", "show", "INC-99", code=1))
 
+        self.assertIn("investigating", self.homesoc("incident", "start", "1"))
+        self.homesoc("incident", "note", "1", "--note", "looking")
+        self.homesoc("incident", "close", "1", "2", "--as", "test", "--note", "Hydra")
+        self.assertIn("already closed", self.homesoc("incident", "close", "1", "--as", "test", "--note", "x", code=1))
+        self.assertIn("2 incident(s)", self.homesoc("incident", "list", "--status", "closed"))
+        self.homesoc("incident", "reopen", "1", "--note", "not sure")
+        self.homesoc("incident", "close", "1", "--note", "no resolution", code=2)
+
     def test_usage_errors(self):
 
         self.homesoc(code=2)

@@ -100,11 +100,12 @@ def build_incident_rows(
         f"<td>{row['alert_count']}</td>"
         f"<td>{source_cell(row['source_ip'], context)}</td>"
         f"<td>{cell(row['user_name'])}</td>"
+        f"<td>{cell(row['status'])}</td>"
         "</tr>\n"
         for row in incidents
     )
 
-    return rows or "<tr><td colspan='8'>No open incidents.</td></tr>"
+    return rows or "<tr><td colspan='9'>No open incidents.</td></tr>"
 
 
 def build_action_rows(actions: List[sqlite3.Row]) -> str:
@@ -246,7 +247,7 @@ TEMPLATE = """<!DOCTYPE html>
 
 <h2>Open Incidents, Highest Risk First</h2>
 <table>
-    <tr><th>Incident ID</th><th>Risk</th><th>Last Activity</th><th>Severity</th><th>Finding</th><th>Alerts</th><th>Source IP</th><th>Account</th></tr>
+    <tr><th>Incident ID</th><th>Risk</th><th>Last Activity</th><th>Severity</th><th>Finding</th><th>Alerts</th><th>Source IP</th><th>Account</th><th>Status</th></tr>
     {incident_rows}
 </table>
 

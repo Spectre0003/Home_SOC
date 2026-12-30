@@ -266,15 +266,81 @@ def cmd_incidents(config, args) -> int:
     return EXIT_OK
 
 
+def _change_incident(config, args, conn) -> None:
+
+    import getpass
+
+    from homesoc import cases
+    from homesoc.db import incidents
+
+    # Who is logged in, for the history. This is a record for an honest
+    # user, not proof: anyone who can run this can also edit the database.
+
+    try:
+        actor = getpass.getuser()
+
+    except (OSError, KeyError, ImportError):
+        actor = "unknown"
+
+    action = args.incident_command
+
+    for reference in args.incident:
+
+        if action == "note":
+            cases.add_note(conn, reference, args.note, actor)
+
+        elif action == "start":
+            cases.start(conn, reference, args.note, actor)
+
+        elif action == "close":
+            cases.close(
+                conn,
+                reference,
+                args.resolution.replace("-", "_"),
+                args.note,
+                actor,
+                config.context,
+            )
+
+        elif action == "reopen":
+            cases.reopen(conn, reference, args.note, actor, config.context)
+
+        row = incidents.get(conn, incidents.parse_ref(reference))
+
+        logger.info(
+            "%s: %s. Status: %s",
+            incidents.incident_ref(row["id"]),
+            {
+                "note": "note added",
+                "start": "investigation started",
+                "close": "closed",
+                "reopen": "reopened",
+            }[action],
+            row["status"],
+        )
+
+
 def cmd_incident(config, args) -> int:
-    """List incidents, or show one."""
+    """List incidents, show one, or work on one."""
 
     from contextlib import closing
 
+    from homesoc import cases
     from homesoc.db import incidents, open_database
     from homesoc.report import incidents as report
 
     with closing(open_database(config)) as conn:
+
+        if args.incident_command not in ("list", "show"):
+
+            try:
+                _change_incident(config, args, conn)
+
+            except cases.CaseError as error:
+                logger.error("%s", error)
+                return EXIT_FAILED
+
+            return EXIT_OK
 
         if args.incident_command == "list":
 
@@ -684,7 +750,7 @@ COMMANDS = {
     "alerts": (cmd_alerts, "List the most recent alerts"),
     "summary": (cmd_summary, "Summarise the stored alerts"),
     "incidents": (cmd_incidents, "Group new alerts into incidents"),
-    "incident": (cmd_incident, "List incidents, or show one"),
+    "incident": (cmd_incident, "List, show and work on incidents"),
     "respond": (cmd_respond, "Generate simulated response actions"),
     "dashboard": (cmd_dashboard, "Regenerate the static HTML dashboard"),
     "rules": (cmd_rules, "List or check the detection rules"),
@@ -816,6 +882,37 @@ def build_parser() -> argparse.ArgumentParser:
             incident_sub.add_parser(
                 "show", parents=[common], help="Everything about one incident"
             ).add_argument("incident", metavar="INC-00001")
+
+            for action, text, note in (
+                ("note", "Add a note", "The note"),
+                ("start", "Start investigating", "What you are looking into"),
+                ("close", "Close, saying what it was", "How you know"),
+                ("reopen", "Open a closed incident again", "Why"),
+            ):
+
+                changing = incident_sub.add_parser(
+                    action, parents=[common], help=text
+                )
+
+                changing.add_argument("incident", nargs="+", metavar="INC-00001")
+
+                changing.add_argument(
+                    "--note",
+                    required=action != "start",
+                    default="",
+                    metavar="TEXT",
+                    help=note,
+                )
+
+                if action == "close":
+                    changing.add_argument(
+                        "--as",
+                        dest="resolution",
+                        required=True,
+                        choices=("confirmed", "test", "false-positive"),
+                        help="confirmed: a real attack. test: your own. "
+                        "false-positive: harmless activity",
+                    )
 
         if name == "coverage":
             subparser.add_argument(

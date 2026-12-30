@@ -4,6 +4,9 @@ Storing and querying incidents and response actions.
 An incident holds its status and which alerts belong to it. What
 happened is read from those alerts, so it is never out of date. Where one
 alert has to stand for the incident, it is the one with the highest risk.
+Between equals, it is the one with the more specific ATT&CK technique:
+password spraying (T1110.003) says more than guessing (T1110.001), and
+both say more than brute force in general (T1110).
 
 As in :mod:`homesoc.db.events`, nothing here commits; the caller owns
 the transaction.
@@ -30,19 +33,24 @@ WITH ranked AS (
     SELECT ia.incident_id, a.*,
         ROW_NUMBER() OVER (
             PARTITION BY ia.incident_id
-            ORDER BY a.risk DESC, {SEVERITY_ORDER.format("a")} DESC, a.id
+            ORDER BY a.risk DESC, {SEVERITY_ORDER.format("a")} DESC,
+                length(a.technique) DESC, a.technique DESC, a.id
         ) AS place,
         COUNT(*) OVER (PARTITION BY ia.incident_id) AS alert_count,
         MIN(a.window_start) OVER (PARTITION BY ia.incident_id) AS started_at,
         MAX(a.last_event_at) OVER (PARTITION BY ia.incident_id) AS last_activity
     FROM incident_alerts ia JOIN alerts a ON a.id = ia.alert_id
 )
-SELECT i.id, i.group_key, i.status, i.resolution, i.created_at, i.updated_at,
+SELECT i.id, i.group_key, i.status, i.resolution, i.seen_until, i.created_at, i.updated_at,
     r.title, r.severity, r.platform, r.user_name, r.host, r.message,
     r.event_count, r.risk, r.risk_factors, r.alert_count, r.started_at,
     r.last_activity, COALESCE(r.source_ip, r.likely_source) AS source_ip
 FROM incidents i JOIN ranked r ON r.incident_id = i.id AND r.place = 1
 """
+
+
+# The actor in the history when it was not a person.
+AUTOMATIC = "homesoc"
 
 
 class Grouped(NamedTuple):
@@ -99,8 +107,11 @@ def group_new_alerts(conn: sqlite3.Connection, gap: timedelta) -> Grouped:
     """
     Put every alert that has no incident into one.
 
-    It joins the latest incident with the same source that is not closed
-    and no further than *gap* away in time. Otherwise it opens a new one.
+    It joins the latest incident with the same source that is no further
+    than *gap* away in time. Otherwise it opens a new one. A closed
+    incident can be joined too: :func:`reopen_continued` then decides
+    whether the alert is news.
+
     Existing incidents are never merged, so a number someone has noted
     down keeps meaning the same thing.
     """
@@ -129,7 +140,7 @@ def group_new_alerts(conn: sqlite3.Connection, gap: timedelta) -> Grouped:
             "SELECT i.id FROM incidents i "
             "JOIN incident_alerts ia ON ia.incident_id = i.id "
             "JOIN alerts a ON a.id = ia.alert_id "
-            "WHERE i.group_key = ? AND i.status != 'closed' GROUP BY i.id "
+            "WHERE i.group_key = ? GROUP BY i.id "
             "HAVING MIN(a.window_start) <= ? AND MAX(a.last_event_at) >= ? "
             "ORDER BY MAX(a.last_event_at) DESC, i.id DESC LIMIT 1",
             (key, latest, earliest),
@@ -145,6 +156,8 @@ def group_new_alerts(conn: sqlite3.Connection, gap: timedelta) -> Grouped:
 
             opened.append(incident_id)
 
+            add_history(conn, incident_id, AUTOMATIC, "opened", alert["title"])
+
         else:
 
             incident_id = row["id"]
@@ -158,12 +171,83 @@ def group_new_alerts(conn: sqlite3.Connection, gap: timedelta) -> Grouped:
                     (now, incident_id),
                 )
 
+                add_history(
+                    conn, incident_id, AUTOMATIC, "alert added", alert["title"]
+                )
+
         conn.execute(
             "INSERT INTO incident_alerts (alert_id, incident_id) VALUES (?, ?)",
             (alert["id"], incident_id),
         )
 
     return Grouped(opened, extended)
+
+
+def reopen_continued(conn: sqlite3.Connection) -> List[int]:
+    """
+    Reopen closed incidents that have activity from after they were closed
+    over. Returns their ids.
+
+    Whoever closed one judged what there was to see. More of the same
+    attack has not been judged by anyone.
+    """
+
+    rows = conn.execute(
+        _INCIDENTS + "WHERE i.status = 'closed' "
+        "AND r.last_activity > i.seen_until ORDER BY i.id"
+    ).fetchall()
+
+    for row in rows:
+
+        set_status(conn, row["id"], "open")
+
+        add_history(
+            conn, row["id"], AUTOMATIC, "reopened", "activity continued"
+        )
+
+    return [row["id"] for row in rows]
+
+
+# =============================================
+# STATUS AND HISTORY
+# =============================================
+
+
+def set_status(
+    conn: sqlite3.Connection,
+    incident_id: int,
+    status: str,
+    resolution: Optional[str] = None,
+    seen_until: Optional[str] = None,
+) -> None:
+    """Change an incident's status. The last two are for closing it."""
+
+    conn.execute(
+        "UPDATE incidents SET status = ?, resolution = ?, seen_until = ?, "
+        "updated_at = ? WHERE id = ?",
+        (status, resolution, seen_until, timefmt.utc_now_db(), incident_id),
+    )
+
+
+def add_history(
+    conn: sqlite3.Connection, incident_id: int, actor: str, action: str, detail: str
+) -> None:
+    """Record one thing that happened to an incident."""
+
+    conn.execute(
+        "INSERT INTO incident_history (incident_id, at, actor, action, detail) "
+        "VALUES (?, ?, ?, ?, ?)",
+        (incident_id, timefmt.utc_now_db(), actor, action, detail),
+    )
+
+
+def history_of(conn: sqlite3.Connection, incident_id: int) -> List[sqlite3.Row]:
+    """An incident's history, oldest first."""
+
+    return conn.execute(
+        "SELECT * FROM incident_history WHERE incident_id = ? ORDER BY id",
+        (incident_id,),
+    ).fetchall()
 
 
 # =============================================

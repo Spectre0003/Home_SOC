@@ -31,6 +31,7 @@ class IncidentResult(NamedTuple):
 
     created: List[str]
     extended: List[str]
+    reopened: List[str]
     total: int
 
 
@@ -41,6 +42,7 @@ def generate(config) -> IncidentResult:
 
         with transaction(conn):
             grouped = incident_store.group_new_alerts(conn, config.incident_gap)
+            continued = incident_store.reopen_continued(conn)
 
         rows = [incident_store.get(conn, number) for number in grouped.opened]
 
@@ -51,6 +53,8 @@ def generate(config) -> IncidentResult:
     extended = [
         incident_store.incident_ref(number) for number in sorted(grouped.extended)
     ]
+
+    reopened = [incident_store.incident_ref(number) for number in continued]
 
     if rows:
         logger.info("New incidents created: %d", len(rows))
@@ -68,12 +72,19 @@ def generate(config) -> IncidentResult:
     if extended:
         logger.info("New alerts added to: %s", ", ".join(extended))
 
-    if not rows and not extended:
+    if reopened:
+        logger.warning(
+            "Reopened, because the activity went on: %s", ", ".join(reopened)
+        )
+
+    if not rows and not extended and not reopened:
         logger.info("No new alerts to convert into incidents")
 
     logger.info("Total incidents: %d", total)
 
-    return IncidentResult(created=refs, extended=extended, total=total)
+    return IncidentResult(
+        created=refs, extended=extended, reopened=reopened, total=total
+    )
 
 
 # =============================================
@@ -179,5 +190,15 @@ def describe(conn: sqlite3.Connection, row: sqlite3.Row, context: Context) -> st
                 f"  {_when(action['created_at'])}  {action['action_type']} "
                 f"{action['target']} ({action['status']})"
             )
+
+    lines += ["", "History"]
+
+    for entry in incident_store.history_of(conn, row["id"]):
+
+        detail = f": {entry['detail']}" if entry["detail"] else ""
+
+        lines.append(
+            f"  {_when(entry['at'])}  {entry['actor']}  {entry['action']}{detail}"
+        )
 
     return "\n".join(lines)

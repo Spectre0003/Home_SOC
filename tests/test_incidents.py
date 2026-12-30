@@ -9,6 +9,7 @@ from contextlib import closing
 from test_alerts import at
 from test_ingest import PipelineTestCase, accepted, failed, win
 
+from homesoc import cases
 from homesoc.db import incidents as incident_store
 from homesoc.db import migrate, open_database
 from homesoc.db.connection import connect
@@ -32,11 +33,11 @@ class IncidentTests(ReportTestCase):
 
         self.attack()
 
-        self.assertEqual(incidents.generate(self.config), (["INC-00001"], [], 1))
+        self.assertEqual(incidents.generate(self.config), (["INC-00001"], [], [], 1))
 
         for _ in range(3):
             self.attack()
-            self.assertEqual(incidents.generate(self.config), ([], [], 1))
+            self.assertEqual(incidents.generate(self.config), ([], [], [], 1))
 
     def test_incident_follows_its_alert_as_it_grows(self):
 
@@ -119,17 +120,14 @@ class GroupingTests(ReportTestCase):
         self.assertEqual(list(found), [1])
         self.assertIn("correlated-failures-then-success", found[1])
 
-    def test_closed_incident_is_left_alone(self):
+    def test_a_spray_leads_with_the_specific_finding(self):
 
-        self.grouped(*at(10, 5))
+        self.grouped(*(failed(n, user=f"u{n}") for n in range(6)))
 
         with closing(open_database(self.config)) as conn:
-            conn.execute("UPDATE incidents SET status = 'closed', resolution = 'test'")
+            (row,) = incident_store.listed(conn, 10)
 
-        self.assertEqual(
-            self.grouped(*at(10, 5), accepted(50))[2],
-            ["correlated-failures-then-success"],
-        )
+        self.assertIn("password spraying", row["title"])
 
     def test_without_any_address_alerts_are_grouped_by_host(self):
 
@@ -175,6 +173,160 @@ class GroupingTests(ReportTestCase):
             )
 
         self.assertEqual(self.grouped(), {1: ["rule-1", "rule-2"]})
+
+
+class CaseTests(ReportTestCase):
+
+    def setUp(self):
+
+        super().setUp()
+
+        self.write("auth_2026-11-04_12-00-00.log", at(10, 5))
+        self.detect()
+        incidents.generate(self.config)
+
+        self.conn = open_database(self.config)
+        self.addCleanup(self.conn.close)
+
+    def close(self, resolution="test", ref="INC-00001"):
+        cases.close(self.conn, ref, resolution, "a reason", "me", self.config.context)
+
+    def status(self, number=1):
+
+        row = incident_store.get(self.conn, number)
+
+        return row["status"], row["resolution"]
+
+    def history(self, number=1):
+
+        return [
+            (entry["actor"], entry["action"], entry["detail"])
+            for entry in incident_store.history_of(self.conn, number)
+        ]
+
+    def more(self, *lines):
+
+        self.write("auth_2026-11-04_13-00-00.log", [*at(10, 5), *lines])
+        self.detect()
+
+        return incidents.generate(self.config)
+
+    def test_from_open_to_false_positive_with_every_step_recorded(self):
+        """The roadmap's test for this stage."""
+
+        cases.start(self.conn, "INC-00001", "", "me")
+        self.assertEqual(self.status(), ("investigating", None))
+
+        cases.add_note(self.conn, "inc-1", " was  bob\n", "me")
+        self.close("false_positive")
+        self.assertEqual(self.status(), ("closed", "false_positive"))
+
+        self.assertEqual(
+            self.history(),
+            [
+                ("homesoc", "opened", "Brute-force login activity from a single source IP"),
+                ("me", "started", ""),
+                ("me", "note", "was bob"),
+                ("me", "closed", "false positive: a reason"),
+            ],
+        )
+
+        with closing(open_database(self.config)) as conn:
+            row = incident_store.get(conn, 1)
+            text = incidents.describe(conn, row, self.config.context)
+
+        self.assertIn("closed, false positive", text)
+        self.assertIn("me  note: was bob", text)
+
+    def test_impossible_changes_change_nothing(self):
+
+        def attempt(function, *args):
+            with self.assertRaises(cases.CaseError):
+                function(self.conn, *args)
+
+        context = self.config.context
+
+        attempt(cases.reopen, "1", "why", "me", context)
+        attempt(cases.add_note, "INC-7", "x", "me")
+        attempt(cases.add_note, "1", "  ", "me")
+        attempt(cases.add_note, "1", "x" * 2001, "me")
+        attempt(cases.close, "1", "test", "", "me", context)
+        attempt(cases.close, "1", "whatever", "x", "me", context)
+
+        cases.start(self.conn, "1", "", "me")
+        attempt(cases.start, "1", "", "me")
+
+        self.close()
+        attempt(cases.start, "1", "", "me")
+        attempt(cases.close, "1", "test", "x", "me", context)
+
+        self.assertEqual(len(self.history()), 3)
+
+    def test_history_cannot_be_rewritten(self):
+
+        for statement in (
+            "UPDATE incident_history SET actor = 'x'",
+            "DELETE FROM incident_history",
+        ):
+            with self.assertRaisesRegex(sqlite3.IntegrityError, "cannot be"):
+                self.conn.execute(statement)
+
+    def test_closed_incident_reopens_when_the_attack_goes_on(self):
+
+        self.close()
+
+        result = self.more(*at(10, 3, first=20))
+
+        self.assertEqual(result.reopened, ["INC-00001"])
+        self.assertEqual(self.status(), ("open", None))
+        self.assertEqual(self.history()[-1][1:], ("reopened", "activity continued"))
+
+    def test_a_new_alert_can_continue_it_too(self):
+
+        self.close()
+
+        result = self.more(accepted(50))
+
+        self.assertEqual((result.created, result.reopened), ([], ["INC-00001"]))
+
+    def test_nothing_new_leaves_it_closed(self):
+
+        self.close()
+
+        self.assertEqual(self.more(), ([], [], [], 1))
+        self.assertEqual(self.status()[0], "closed")
+
+    def test_new_rule_about_old_activity_does_not_reopen(self):
+
+        with closing(open_database(self.config)) as conn:
+            conn.execute("DELETE FROM incident_alerts WHERE alert_id = 2")
+            conn.execute("DELETE FROM alerts WHERE id = 2")
+
+        self.close()
+
+        result = self.more()
+
+        self.assertEqual((result.extended, result.reopened), (["INC-00001"], []))
+        self.assertEqual(self.status()[0], "closed")
+
+    def test_false_positive_is_not_held_against_the_source(self):
+
+        self.more(*at(14, 5))
+
+        def reasons():
+            return incident_store.get(self.conn, 2)["risk_factors"]
+
+        self.assertIn("earlier attack", reasons())
+
+        self.close("test")
+        self.assertIn("earlier attack", reasons())
+
+        cases.reopen(self.conn, "1", "wrong", "me", self.config.context)
+        self.close("false_positive")
+        self.assertNotIn("earlier attack", reasons())
+
+        cases.reopen(self.conn, "1", "wrong again", "me", self.config.context)
+        self.assertIn("earlier attack", reasons())
 
 
 class ShowTests(ReportTestCase):
@@ -292,7 +444,7 @@ class ReportTests(ReportTestCase):
     def test_empty_database(self):
 
         self.assertEqual(summary.summarize(self.config).total, 0)
-        self.assertEqual(incidents.generate(self.config), ([], [], 0))
+        self.assertEqual(incidents.generate(self.config), ([], [], [], 0))
         self.assertEqual(actions.respond(self.config), ([], 0, 0))
         self.assertEqual(dashboard.generate(self.config)[:4], (0, 0, 0, 0))
 
