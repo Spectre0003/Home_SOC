@@ -92,12 +92,12 @@ def build_incident_rows(
         "<tr>"
         f"<td>{incident_store.incident_ref(row['id'])}</td>"
         f"<td class='risk'>{row['risk']}</td>"
-        f"<td>{when(row['last_event_at'])}</td>"
+        f"<td>{when(row['last_activity'])}</td>"
         f"<td><span class='badge {severity_class(row['severity'])}'>"
         f"{cell(row['severity'])}</span></td>"
         f"<td>{cell(row['title'])}<div class='note'>"
         f"{cell(explain(factors_of(row)))}</div></td>"
-        f"<td>{row['event_count']}</td>"
+        f"<td>{row['alert_count']}</td>"
         f"<td>{source_cell(row['source_ip'], context)}</td>"
         f"<td>{cell(row['user_name'])}</td>"
         "</tr>\n"
@@ -246,7 +246,7 @@ TEMPLATE = """<!DOCTYPE html>
 
 <h2>Open Incidents, Highest Risk First</h2>
 <table>
-    <tr><th>Incident ID</th><th>Risk</th><th>Last Activity</th><th>Severity</th><th>Finding</th><th>Events</th><th>Source IP</th><th>Account</th></tr>
+    <tr><th>Incident ID</th><th>Risk</th><th>Last Activity</th><th>Severity</th><th>Finding</th><th>Alerts</th><th>Source IP</th><th>Account</th></tr>
     {incident_rows}
 </table>
 
@@ -282,13 +282,13 @@ def generate(config) -> DashboardResult:
         severities = alert_store.count_by_severity(conn)
         sources = alert_store.top_sources(conn, 10)
         statuses = incident_store.count_by_status(conn)
-        incidents = incident_store.riskiest(conn, limit)
+        incidents = incident_store.listed(conn, limit)
         actions = incident_store.recent_actions(conn, limit)
         total_actions = incident_store.count_actions(conn)
 
     total_alerts = sum(severities.values())
     total_incidents = sum(statuses.values())
-    open_incidents = statuses.get("open", 0)
+    open_incidents = total_incidents - statuses.get("closed", 0)
 
     output = TEMPLATE.format(
         generated_at=when(timefmt.utc_now_db()),

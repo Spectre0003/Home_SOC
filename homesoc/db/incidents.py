@@ -1,6 +1,10 @@
 """
 Storing and querying incidents and response actions.
 
+An incident holds its status and which alerts belong to it. What
+happened is read from those alerts, so it is never out of date. Where one
+alert has to stand for the incident, it is the one with the highest risk.
+
 As in :mod:`homesoc.db.events`, nothing here commits; the caller owns
 the transaction.
 """
@@ -8,15 +12,49 @@ the transaction.
 from __future__ import annotations
 
 import sqlite3
-from typing import List
+from datetime import timedelta
+from typing import List, Mapping, NamedTuple, Optional, Sequence, Set
 
 from homesoc.db import timefmt
 
-_INCIDENTS = (
-    "SELECT i.id, i.status, i.created_at, a.title, a.severity, a.platform, "
-    "a.user_name, a.source_ip, a.event_count, a.message, a.window_start, "
-    "a.last_event_at, a.host, a.risk, a.risk_factors FROM incidents i JOIN alerts a ON a.id = i.alert_id "
+SEVERITY_ORDER = (
+    "CASE {0}.severity WHEN 'CRITICAL' THEN 5 WHEN 'HIGH' THEN 4 "
+    "WHEN 'MEDIUM' THEN 3 WHEN 'LOW' THEN 2 ELSE 1 END"
 )
+
+# One row per incident: its own columns, those of its leading alert, and
+# totals over all of its alerts.
+
+_INCIDENTS = f"""
+WITH ranked AS (
+    SELECT ia.incident_id, a.*,
+        ROW_NUMBER() OVER (
+            PARTITION BY ia.incident_id
+            ORDER BY a.risk DESC, {SEVERITY_ORDER.format("a")} DESC, a.id
+        ) AS place,
+        COUNT(*) OVER (PARTITION BY ia.incident_id) AS alert_count,
+        MIN(a.window_start) OVER (PARTITION BY ia.incident_id) AS started_at,
+        MAX(a.last_event_at) OVER (PARTITION BY ia.incident_id) AS last_activity
+    FROM incident_alerts ia JOIN alerts a ON a.id = ia.alert_id
+)
+SELECT i.id, i.group_key, i.status, i.resolution, i.created_at, i.updated_at,
+    r.title, r.severity, r.platform, r.user_name, r.host, r.message,
+    r.event_count, r.risk, r.risk_factors, r.alert_count, r.started_at,
+    r.last_activity, COALESCE(r.source_ip, r.likely_source) AS source_ip
+FROM incidents i JOIN ranked r ON r.incident_id = i.id AND r.place = 1
+"""
+
+
+class Grouped(NamedTuple):
+    """What grouping new alerts did, as incident ids."""
+
+    opened: List[int]
+    extended: Set[int]
+
+
+# =============================================
+# REFERENCES
+# =============================================
 
 
 def incident_ref(incident_id: int) -> str:
@@ -31,35 +69,169 @@ def action_ref(action_id: int) -> str:
     return f"ACT-{action_id:05d}"
 
 
-def open_for_new_alerts(conn: sqlite3.Connection) -> List[sqlite3.Row]:
-    """Open an incident for every alert without one. Returns those opened."""
+def parse_ref(text: str) -> Optional[int]:
+    """The id in ``INC-00012``, ``inc-12`` or ``12``, or None."""
 
-    newest = conn.execute(
-        "SELECT COALESCE(MAX(id), 0) FROM incidents"
-    ).fetchone()[0]
+    digits = text.strip().upper()
 
-    conn.execute(
-        "INSERT INTO incidents (alert_id, created_at) "
-        "SELECT a.id, ? FROM alerts a "
-        "WHERE NOT EXISTS (SELECT 1 FROM incidents i WHERE i.alert_id = a.id) "
-        "ORDER BY a.window_start, a.id",
-        (timefmt.utc_now_db(),),
-    )
+    if digits.startswith("INC-"):
+        digits = digits[4:]
+
+    # isdecimal alone accepts digits of other scripts.
+
+    return int(digits) if digits.isascii() and digits.isdecimal() else None
+
+
+# =============================================
+# GROUPING
+# =============================================
+
+
+def group_key(alert: Mapping) -> str:
+    """What an alert has in common with others from the same attack."""
+
+    source = alert["source_ip"] or alert["likely_source"]
+
+    return f"source:{source}" if source else f"host:{alert['host'] or 'unknown'}"
+
+
+def group_new_alerts(conn: sqlite3.Connection, gap: timedelta) -> Grouped:
+    """
+    Put every alert that has no incident into one.
+
+    It joins the latest incident with the same source that is not closed
+    and no further than *gap* away in time. Otherwise it opens a new one.
+    Existing incidents are never merged, so a number someone has noted
+    down keeps meaning the same thing.
+    """
+
+    now = timefmt.utc_now_db()
+
+    opened: List[int] = []
+    extended: Set[int] = set()
+
+    alerts = conn.execute(
+        "SELECT * FROM alerts a WHERE NOT EXISTS "
+        "(SELECT 1 FROM incident_alerts ia WHERE ia.alert_id = a.id) "
+        "ORDER BY window_start, id"
+    ).fetchall()
+
+    for alert in alerts:
+
+        key = group_key(alert)
+
+        # Compared as stored text, which sorts by time.
+
+        earliest = timefmt.to_db(timefmt.from_db(alert["window_start"]) - gap)
+        latest = timefmt.to_db(timefmt.from_db(alert["last_event_at"]) + gap)
+
+        row = conn.execute(
+            "SELECT i.id FROM incidents i "
+            "JOIN incident_alerts ia ON ia.incident_id = i.id "
+            "JOIN alerts a ON a.id = ia.alert_id "
+            "WHERE i.group_key = ? AND i.status != 'closed' GROUP BY i.id "
+            "HAVING MIN(a.window_start) <= ? AND MAX(a.last_event_at) >= ? "
+            "ORDER BY MAX(a.last_event_at) DESC, i.id DESC LIMIT 1",
+            (key, latest, earliest),
+        ).fetchone()
+
+        if row is None:
+
+            incident_id = conn.execute(
+                "INSERT INTO incidents (group_key, created_at, updated_at) "
+                "VALUES (?, ?, ?)",
+                (key, now, now),
+            ).lastrowid
+
+            opened.append(incident_id)
+
+        else:
+
+            incident_id = row["id"]
+
+            if incident_id not in opened:
+
+                extended.add(incident_id)
+
+                conn.execute(
+                    "UPDATE incidents SET updated_at = ? WHERE id = ?",
+                    (now, incident_id),
+                )
+
+        conn.execute(
+            "INSERT INTO incident_alerts (alert_id, incident_id) VALUES (?, ?)",
+            (alert["id"], incident_id),
+        )
+
+    return Grouped(opened, extended)
+
+
+# =============================================
+# QUERIES
+# =============================================
+
+
+def get(conn: sqlite3.Connection, incident_id: int) -> Optional[sqlite3.Row]:
+    """One incident, or None."""
 
     return conn.execute(
-        _INCIDENTS + "WHERE i.id > ? ORDER BY i.id", (newest,)
+        _INCIDENTS + "WHERE i.id = ?", (incident_id,)
+    ).fetchone()
+
+
+def listed(
+    conn: sqlite3.Connection,
+    limit: int,
+    statuses: Sequence[str] = ("open", "investigating"),
+    min_risk: int = 0,
+) -> List[sqlite3.Row]:
+    """Incidents with one of *statuses*, highest risk first, then newest."""
+
+    marks = ", ".join("?" for _ in statuses)
+
+    return conn.execute(
+        _INCIDENTS + f"WHERE i.status IN ({marks}) AND r.risk >= ? "
+        "ORDER BY r.risk DESC, r.last_activity DESC, i.id DESC LIMIT ?",
+        (*statuses, min_risk, limit),
     ).fetchall()
+
+
+def alerts_of(conn: sqlite3.Connection, incident_id: int) -> List[sqlite3.Row]:
+    """The alerts of one incident, in the order they began."""
+
+    return conn.execute(
+        "SELECT a.* FROM alerts a "
+        "JOIN incident_alerts ia ON ia.alert_id = a.id "
+        "WHERE ia.incident_id = ? ORDER BY a.window_start, a.id",
+        (incident_id,),
+    ).fetchall()
+
+
+def count_by_status(conn: sqlite3.Connection) -> dict:
+    """Number of incidents per status."""
+
+    return dict(
+        tuple(row)
+        for row in conn.execute(
+            "SELECT status, COUNT(*) FROM incidents GROUP BY status"
+        )
+    )
+
+
+# =============================================
+# RESPONSE ACTIONS
+# =============================================
 
 
 def awaiting_action(
     conn: sqlite3.Connection, action_type: str
 ) -> List[sqlite3.Row]:
-    """Open incidents for which *action_type* has not been recorded."""
+    """Incidents not closed, without a recorded *action_type*."""
 
     return conn.execute(
-        _INCIDENTS + "WHERE i.status = 'open' AND NOT EXISTS ("
-        "SELECT 1 FROM response_actions r "
-        "WHERE r.incident_id = i.id AND r.action_type = ?) ORDER BY i.id",
+        _INCIDENTS + "WHERE i.status != 'closed' AND NOT EXISTS ("
+        "SELECT 1 FROM response_actions x "
+        "WHERE x.incident_id = i.id AND x.action_type = ?) ORDER BY i.id",
         (action_type,),
     ).fetchall()
 
@@ -76,13 +248,12 @@ def add_action(
     ).lastrowid
 
 
-def riskiest(conn: sqlite3.Connection, limit: int) -> List[sqlite3.Row]:
-    """The *limit* open incidents with the highest risk, then the newest."""
+def actions_of(conn: sqlite3.Connection, incident_id: int) -> List[sqlite3.Row]:
+    """The response actions of one incident."""
 
     return conn.execute(
-        _INCIDENTS + "WHERE i.status = 'open' "
-        "ORDER BY a.risk DESC, a.last_event_at DESC, i.id DESC LIMIT ?",
-        (limit,),
+        "SELECT * FROM response_actions WHERE incident_id = ? ORDER BY id",
+        (incident_id,),
     ).fetchall()
 
 
@@ -92,17 +263,6 @@ def recent_actions(conn: sqlite3.Connection, limit: int) -> List[sqlite3.Row]:
     return conn.execute(
         "SELECT * FROM response_actions ORDER BY id DESC LIMIT ?", (limit,)
     ).fetchall()
-
-
-def count_by_status(conn: sqlite3.Connection) -> dict:
-    """Number of incidents per status."""
-
-    return dict(
-        tuple(row)
-        for row in conn.execute(
-            "SELECT status, COUNT(*) FROM incidents GROUP BY status"
-        )
-    )
 
 
 def count_actions(conn: sqlite3.Connection) -> int:

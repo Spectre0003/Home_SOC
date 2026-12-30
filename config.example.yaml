@@ -148,6 +148,16 @@ enrichment:
 
 
 # ---------------------------------------------
+# INCIDENTS
+# ---------------------------------------------
+# Alerts from one source become one incident, unless they are further
+# apart than this.
+
+incidents:
+  gap_minutes: 60
+
+
+# ---------------------------------------------
 # RESPONSE
 # ---------------------------------------------
 # Which incident severities produce a simulated response action.

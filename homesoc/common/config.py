@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import copy
 import os
+from datetime import timedelta
 from pathlib import Path
 from typing import Any, Optional
 
@@ -104,6 +105,11 @@ DEFAULTS: dict = {
         "privileged_accounts": ["root", "administrator"],
         # A file of addresses to treat as hostile.
         "blocklist": None,
+    },
+    "incidents": {
+        # Alerts from one source belong to the same incident unless they
+        # are further apart than this.
+        "gap_minutes": 60,
     },
     "response": {
         "severities": ["CRITICAL"],
@@ -477,6 +483,7 @@ class Config:
             "database.busy_timeout_ms",
             "database.backup_keep",
             "retention.events_days",
+            "incidents.gap_minutes",
             "retention.files_days",
         ]
 
@@ -678,6 +685,10 @@ class Config:
     # -----------------------------------------
     # Typed values
     # -----------------------------------------
+
+    @property
+    def incident_gap(self) -> timedelta:
+        return timedelta(minutes=self.get("incidents.gap_minutes"))
 
     @property
     def response_severities(self) -> set:

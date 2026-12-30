@@ -227,3 +227,27 @@ def source_activity(
     ).fetchone()
 
     return seen > 0, days
+
+
+def events_of(
+    conn: sqlite3.Connection, group_key: str, start: str, end: str, limit: int
+) -> Tuple[List[Event], int]:
+    """
+    The events behind an incident: the first *limit*, and how many there are.
+
+    *group_key* is the incident's: a source address, or a host name.
+    """
+
+    kind, _, value = group_key.partition(":")
+
+    column = "source_ip" if kind == "source" else "host"
+
+    where = f"FROM events WHERE {column} = ? AND timestamp BETWEEN ? AND ?"
+
+    total = conn.execute(f"SELECT COUNT(*) {where}", (value, start, end)).fetchone()[0]
+
+    rows = conn.execute(
+        f"SELECT * {where} ORDER BY timestamp, id LIMIT ?", (value, start, end, limit)
+    )
+
+    return [_to_event(row) for row in rows], total

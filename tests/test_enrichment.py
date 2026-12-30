@@ -290,7 +290,7 @@ class PipelineTests(PipelineTestCase):
         with closing(open_database(self.config)) as conn:
             rows = [
                 row
-                for row in incident_store.riskiest(conn, 10)
+                for row in incident_store.listed(conn, 10)
                 if row["title"].startswith("Brute")
             ]
 

@@ -34,6 +34,7 @@ class Alert(NamedTuple):
     title: str = ""
     technique: str = ""
     host: Optional[str] = None
+    likely_source: Optional[str] = None
 
 
 def record(conn: sqlite3.Connection, alert: Alert) -> str:
@@ -55,7 +56,8 @@ def record(conn: sqlite3.Connection, alert: Alert) -> str:
     now = timefmt.utc_now_db()
 
     row = conn.execute(
-        "SELECT id, window_start, last_event_at, event_count, host FROM alerts "
+        "SELECT id, window_start, last_event_at, event_count, host, "
+        "likely_source FROM alerts "
         "WHERE rule_id = ? AND entity_key = ? "
         "AND window_start <= ? AND last_event_at >= ? "
         "ORDER BY window_start LIMIT 1",
@@ -68,7 +70,8 @@ def record(conn: sqlite3.Connection, alert: Alert) -> str:
             "INSERT INTO alerts (rule_id, entity_key, window_start, "
             "last_event_at, severity, platform, user_name, source_ip, "
             "event_count, message, created_at, updated_at, title, technique, "
-            "host) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "host, likely_source) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 alert.rule_id,
                 alert.entity_key,
@@ -85,18 +88,20 @@ def record(conn: sqlite3.Connection, alert: Alert) -> str:
                 alert.title,
                 alert.technique,
                 alert.host,
+                alert.likely_source,
             ),
         )
 
         return CREATED
 
-    if row["host"] is None and alert.host is not None:
+    # Alerts from before v1.6 have no host, and before v1.7 no source.
 
-        # Raised before v1.6, which is when the host was first kept.
-
-        conn.execute(
-            "UPDATE alerts SET host = ? WHERE id = ?", (alert.host, row["id"])
-        )
+    conn.execute(
+        "UPDATE alerts SET host = COALESCE(host, ?), "
+        "likely_source = COALESCE(likely_source, ?) "
+        "WHERE id = ? AND (host IS NULL OR likely_source IS NULL)",
+        (alert.host, alert.likely_source, row["id"]),
+    )
 
     grew = alert.event_count > row["event_count"]
 
@@ -109,6 +114,7 @@ def record(conn: sqlite3.Connection, alert: Alert) -> str:
         "event_count = max(event_count, ?), "
         "message = CASE WHEN ? THEN ? ELSE message END, "
         "host = CASE WHEN ? THEN ? ELSE host END, "
+        "likely_source = CASE WHEN ? THEN ? ELSE likely_source END, "
         "updated_at = ? WHERE id = ?",
         (
             start,
@@ -118,6 +124,8 @@ def record(conn: sqlite3.Connection, alert: Alert) -> str:
             alert.message,
             int(grew),
             alert.host,
+            int(grew),
+            alert.likely_source,
             now,
             row["id"],
         ),

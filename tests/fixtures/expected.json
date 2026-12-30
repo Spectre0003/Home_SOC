@@ -7,6 +7,7 @@
     "window_start": "2026-11-04T13:00:03.120934Z",
     "last_event_at": "2026-11-04T13:00:16.146689Z",
     "message": "Authentication attack pattern detected: 6 failed login attempts followed by a successful login for account admin from 198.51.100.20.",
+    "incident": 1,
     "status": "open",
     "action_target": "198.51.100.20"
   },
@@ -18,8 +19,9 @@
     "window_start": "2026-11-04T13:00:03.120934Z",
     "last_event_at": "2026-11-04T13:00:13.146689Z",
     "message": "Brute-force activity detected from 198.51.100.20 (6 failed login attempts).",
+    "incident": 1,
     "status": "open",
-    "action_target": null
+    "action_target": "198.51.100.20"
   },
   {
     "rule_id": "linux-failed-logins",
@@ -29,8 +31,9 @@
     "window_start": "2026-11-04T13:00:03.120934Z",
     "last_event_at": "2026-11-04T13:00:13.146689Z",
     "message": "Multiple failed login attempts detected (6 attempts).",
+    "incident": 1,
     "status": "open",
-    "action_target": null
+    "action_target": "198.51.100.20"
   },
   {
     "rule_id": "linux-brute-force-source",
@@ -40,6 +43,7 @@
     "window_start": "2026-11-04T15:20:01.172100Z",
     "last_event_at": "2026-11-04T15:20:04.372100Z",
     "message": "Brute-force activity detected from 198.51.100.21 (6 failed login attempts).",
+    "incident": 2,
     "status": "open",
     "action_target": null
   },
@@ -51,6 +55,7 @@
     "window_start": "2026-11-04T15:20:01.172100Z",
     "last_event_at": "2026-11-04T15:20:04.372100Z",
     "message": "Multiple failed login attempts detected (6 attempts).",
+    "incident": 2,
     "status": "open",
     "action_target": null
   },
@@ -62,6 +67,7 @@
     "window_start": "2026-11-04T15:20:01.172100Z",
     "last_event_at": "2026-11-04T15:20:04.372100Z",
     "message": "Password spraying detected from 198.51.100.21 (6 different Linux accounts tried).",
+    "incident": 2,
     "status": "open",
     "action_target": null
   },
@@ -73,6 +79,7 @@
     "window_start": "2026-11-04T16:30:00.000417Z",
     "last_event_at": "2026-11-05T10:06:55.000417Z",
     "message": "Slow brute-force activity detected from 198.51.100.22 (12 failed login attempts).",
+    "incident": 3,
     "status": "open",
     "action_target": null
   },
@@ -84,6 +91,7 @@
     "window_start": "2026-11-04T17:00:00.250110Z",
     "last_event_at": "2026-11-04T17:00:05.250110Z",
     "message": "Authentication attack pattern detected: 5 failed login attempts followed by a successful login for account labuser from 198.51.100.30.",
+    "incident": 4,
     "status": "open",
     "action_target": "198.51.100.30"
   },
@@ -95,8 +103,9 @@
     "window_start": "2026-11-04T17:00:00.250110Z",
     "last_event_at": "2026-11-04T17:00:03.050110Z",
     "message": "Multiple Windows failed login attempts detected (5 attempts).",
+    "incident": 4,
     "status": "open",
-    "action_target": null
+    "action_target": "198.51.100.30"
   },
   {
     "rule_id": "windows-failed-logons-account",
@@ -106,8 +115,9 @@
     "window_start": "2026-11-04T17:00:00.250110Z",
     "last_event_at": "2026-11-04T17:00:03.050110Z",
     "message": "Repeated failed Windows logins detected for account labuser (5 attempts).",
+    "incident": 4,
     "status": "open",
-    "action_target": null
+    "action_target": "198.51.100.30"
   },
   {
     "rule_id": "windows-rdp-public-source",
@@ -117,6 +127,7 @@
     "window_start": "2026-11-04T18:30:00.000500Z",
     "last_event_at": "2026-11-04T18:30:00.000500Z",
     "message": "Remote desktop logon to account labuser from public address 8.8.4.4.",
+    "incident": 5,
     "status": "open",
     "action_target": null
   }

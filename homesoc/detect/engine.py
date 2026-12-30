@@ -14,7 +14,7 @@ from __future__ import annotations
 import re
 import sqlite3
 from bisect import bisect_left
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import timedelta
 from typing import Dict, Iterable, List, NamedTuple, Optional, Tuple
 
@@ -59,6 +59,19 @@ def _text(value) -> str:
     return UNKNOWN if value is None else str(value)
 
 
+def _likely_source(events: List[Event]) -> Optional[str]:
+    """
+    The address most of the events came from.
+
+    Lets an alert about a whole host be put with the others from the
+    same attack. On a tie, the address seen first.
+    """
+
+    found = Counter(item.source.ip for item in events if item.source.ip)
+
+    return found.most_common(1)[0][0] if found else None
+
+
 def _alert(
     rule: Rule, entity: Entity, events: List[Event], number: int, count: int
 ) -> Alert:
@@ -95,6 +108,7 @@ def _alert(
         technique=rule.technique,
         host=", ".join(sorted({item.host for item in events if item.host}))
         or None,
+        likely_source=_likely_source(events),
     )
 
 

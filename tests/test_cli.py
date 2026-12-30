@@ -144,6 +144,21 @@ class CommandTests(CommandTestCase):
 
         self.assertIn('"T1110.001"', path.read_text())
 
+    def test_incident_commands(self):
+
+        self.assertIn("No matching", self.homesoc("incident", "list"))
+        self.homesoc("run")
+
+        listed = self.homesoc("incident", "list")
+        self.assertIn("3 incident(s)", listed)
+        self.assertIn("3 alert(s), open", listed)
+
+        self.assertIn("1 incident(s)", self.homesoc("incident", "list", "--min-risk", "80"))
+        self.assertIn("No matching", self.homesoc("incident", "list", "--status", "closed"))
+
+        self.assertIn("Events", self.homesoc("incident", "show", "INC-00001"))
+        self.assertIn("No incident", self.homesoc("incident", "show", "INC-99", code=1))
+
     def test_usage_errors(self):
 
         self.homesoc(code=2)

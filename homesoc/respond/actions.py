@@ -49,21 +49,34 @@ def respond(config) -> ResponseResult:
 
             ref = incident_store.incident_ref(row["id"])
 
-            if row["severity"] not in severities:
+            # Any alert can qualify its incident, not only the leading one.
+
+            qualifying = [
+                alert
+                for alert in incident_store.alerts_of(conn, row["id"])
+                if alert["severity"] in severities
+            ]
+
+            if not qualifying:
                 not_qualifying += 1
                 continue
 
-            if not row["source_ip"]:
+            # Only an address the rule itself named. The likely source of
+            # an alert about a whole host is not certain enough to block.
+
+            target = next(
+                (a["source_ip"] for a in qualifying if a["source_ip"]), None
+            )
+
+            if target is None:
                 no_target.append(ref)
                 continue
 
             action_id = incident_store.add_action(
-                conn, row["id"], action_type, row["source_ip"]
+                conn, row["id"], action_type, target
             )
 
-            recorded.append(
-                (incident_store.action_ref(action_id), row["source_ip"], ref)
-            )
+            recorded.append((incident_store.action_ref(action_id), target, ref))
 
     if recorded:
 

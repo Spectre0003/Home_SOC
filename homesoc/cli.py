@@ -257,11 +257,54 @@ def cmd_summary(config, args) -> int:
 
 
 def cmd_incidents(config, args) -> int:
-    """Open an incident for each new alert."""
+    """Group new alerts into incidents."""
 
     from homesoc.report import incidents
 
     incidents.generate(config)
+
+    return EXIT_OK
+
+
+def cmd_incident(config, args) -> int:
+    """List incidents, or show one."""
+
+    from contextlib import closing
+
+    from homesoc.db import incidents, open_database
+    from homesoc.report import incidents as report
+
+    with closing(open_database(config)) as conn:
+
+        if args.incident_command == "list":
+
+            statuses = {
+                "active": ("open", "investigating"),
+                "all": ("open", "investigating", "closed"),
+            }.get(args.status, (args.status,))
+
+            limit = args.limit or config.get("reporting.recent_limit")
+
+            rows = incidents.listed(conn, limit, statuses, args.min_risk)
+
+            if not rows:
+                print("No matching incidents")
+                return EXIT_OK
+
+            print(f"{len(rows)} incident(s), highest risk first (UTC):\n")
+            print(report.describe_list(rows, config.context))
+
+            return EXIT_OK
+
+        number = incidents.parse_ref(args.incident)
+
+        row = None if number is None else incidents.get(conn, number)
+
+        if row is None:
+            logger.error("No incident %s", args.incident)
+            return EXIT_FAILED
+
+        print(report.describe(conn, row, config.context))
 
     return EXIT_OK
 
@@ -640,7 +683,8 @@ COMMANDS = {
     "analyze": (cmd_analyze, "Run the detection rules over stored events"),
     "alerts": (cmd_alerts, "List the most recent alerts"),
     "summary": (cmd_summary, "Summarise the stored alerts"),
-    "incidents": (cmd_incidents, "Open an incident for each new alert"),
+    "incidents": (cmd_incidents, "Group new alerts into incidents"),
+    "incident": (cmd_incident, "List incidents, or show one"),
     "respond": (cmd_respond, "Generate simulated response actions"),
     "dashboard": (cmd_dashboard, "Regenerate the static HTML dashboard"),
     "rules": (cmd_rules, "List or check the detection rules"),
@@ -741,6 +785,37 @@ def build_parser() -> argparse.ArgumentParser:
                 action="store_true",
                 help="Highest risk first, instead of latest",
             )
+
+        if name == "incident":
+
+            incident_sub = subparser.add_subparsers(
+                dest="incident_command", metavar="ACTION", required=True
+            )
+
+            listing = incident_sub.add_parser(
+                "list", parents=[common], help="Incidents, highest risk first"
+            )
+
+            listing.add_argument(
+                "--status",
+                choices=("active", "open", "investigating", "closed", "all"),
+                default="active",
+                help="Which to list (default: active, meaning not closed)",
+            )
+
+            listing.add_argument(
+                "--min-risk", type=int, default=0, metavar="N",
+                help="Only with at least this risk score",
+            )
+
+            listing.add_argument(
+                "--limit", type=int, metavar="N",
+                help="How many to list (default: reporting.recent_limit)",
+            )
+
+            incident_sub.add_parser(
+                "show", parents=[common], help="Everything about one incident"
+            ).add_argument("incident", metavar="INC-00001")
 
         if name == "coverage":
             subparser.add_argument(
