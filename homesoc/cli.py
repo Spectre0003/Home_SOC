@@ -78,9 +78,29 @@ def cmd_config(config, args) -> int:
     print("\nWindows collection:")
     print(f"  host                {config.windows_host or '(disabled)'}")
 
+    print("\nNotifications:")
+    print(f"  Discord             {'on' if config.discord_webhook else '(off)'}")
+    print(f"  from risk           {config.get('notify.min_risk')}")
+
     if args.check:
 
         problems = []
+
+        if config.discord_webhook:
+
+            from homesoc.notify import discord
+
+            try:
+                discord.check_url(config.discord_webhook)
+
+            except discord.NotifyError as error:
+                problems.append(str(error))
+
+        if config.secrets_exposed:
+            problems.append(
+                f"other users can read the secrets in {config.source}; "
+                f"run: chmod 600 {config.source}"
+            )
 
         # The log directory is created by logging setup before this
         # runs, so checking that it exists proves nothing. Whether it
@@ -494,6 +514,60 @@ def cmd_dashboard(config, args) -> int:
     return EXIT_OK
 
 
+def cmd_notify(config, args) -> int:
+    """Send a message about incidents that need attention."""
+
+    import json
+
+    from homesoc import notify
+    from homesoc.notify import discord
+
+    if getattr(args, "dry_run", False):
+
+        message = notify.message(config)
+
+        print(
+            json.dumps(message, indent=2, ensure_ascii=False)
+            if message
+            else "Nothing to send"
+        )
+
+        return EXIT_OK
+
+    if not config.discord_webhook:
+
+        if getattr(args, "test", False):
+            logger.error("Notifications are off: no webhook address is set")
+            return EXIT_FAILED
+
+        logger.info("Notifications are off")
+        return EXIT_OK
+
+    try:
+
+        if getattr(args, "test", False):
+
+            discord.post(
+                discord.check_url(config.discord_webhook), discord.test_message()
+            )
+
+            logger.info("Test message sent")
+            return EXIT_OK
+
+        sent = notify.send_pending(config)
+
+    except discord.NotifyError as error:
+        logger.error("%s", error)
+        return EXIT_FAILED
+
+    if sent:
+        logger.info("Notified about: %s", ", ".join(sent))
+    else:
+        logger.info("Nothing to notify about")
+
+    return EXIT_OK
+
+
 def _rule_activity(config) -> dict:
     """Alerts per rule, or nothing if there is no usable database yet."""
 
@@ -820,6 +894,8 @@ def cmd_run(config, args) -> int:
         ("incidents", cmd_incidents),
         ("respond", cmd_respond),
         ("dashboard", cmd_dashboard),
+        # Last: a problem at Discord must not hold up anything else.
+        ("notify", cmd_notify),
     ]
 
     failures = 0
@@ -853,6 +929,7 @@ COMMANDS = {
     "mute": (cmd_mute, "Mute known activity for a while"),
     "respond": (cmd_respond, "Generate simulated response actions"),
     "dashboard": (cmd_dashboard, "Regenerate the static HTML dashboard"),
+    "notify": (cmd_notify, "Send a message about new incidents"),
     "rules": (cmd_rules, "List or check the detection rules"),
     "coverage": (cmd_coverage, "Show which ATT&CK techniques are detected"),
     "db": (cmd_db, "Manage the SQLite datastore (migrate, stats, prune, ...)"),
@@ -1046,6 +1123,20 @@ def build_parser() -> argparse.ArgumentParser:
             mute_sub.add_parser(
                 "end", parents=[common], help="End a mute early"
             ).add_argument("mute", type=int, metavar="NUMBER")
+
+        if name == "notify":
+
+            instead = subparser.add_mutually_exclusive_group()
+
+            instead.add_argument(
+                "--test", action="store_true", help="Send a test message instead"
+            )
+
+            instead.add_argument(
+                "--dry-run",
+                action="store_true",
+                help="Show what would be sent without sending it",
+            )
 
         if name == "coverage":
             subparser.add_argument(

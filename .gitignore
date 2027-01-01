@@ -1,6 +1,7 @@
 # Local configuration — host-specific, never committed.
 # config.example.yaml is committed instead.
-config.yaml
+config*.yaml
+!config.example.yaml
 
 # Generated log data — environment-specific, not part of the codebase
 logs/*.log

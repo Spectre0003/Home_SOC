@@ -160,6 +160,25 @@ incidents:
 
 
 # ---------------------------------------------
+# NOTIFICATIONS
+# ---------------------------------------------
+# Each run sends at most one message, about incidents that are new, that
+# reopened, or that became more severe. This is the only thing that leaves
+# your network: addresses, account names and host names go to Discord.
+
+notify:
+  # Only for incidents with at least this risk score (0 to 100).
+  min_risk: 60
+
+  discord:
+    # From the channel's settings: Integrations, Webhooks. Null means off.
+    # This is a secret: anyone who has it can post to your channel. Either
+    # set HOMESOC_DISCORD_WEBHOOK, which comes first, or put it here and
+    # run: chmod 600 config.yaml
+    webhook_url: null
+
+
+# ---------------------------------------------
 # REPORTING
 # ---------------------------------------------
 

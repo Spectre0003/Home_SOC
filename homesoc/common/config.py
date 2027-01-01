@@ -111,6 +111,15 @@ DEFAULTS: dict = {
         # are further apart than this.
         "gap_minutes": 60,
     },
+    "notify": {
+        # Incidents with a lower risk score are not worth a message.
+        "min_risk": 60,
+        "discord": {
+            # Null turns notifications off. HOMESOC_DISCORD_WEBHOOK comes
+            # first.
+            "webhook_url": None,
+        },
+    },
     "reporting": {
         "recent_limit": 10,
     },
@@ -515,6 +524,22 @@ class Config:
             if value < 1:
                 raise ConfigError(f"{key} must be at least 1, got {value}")
 
+        min_risk = self.get("notify.min_risk")
+
+        if (
+            not isinstance(min_risk, int)
+            or isinstance(min_risk, bool)
+            or not 0 <= min_risk <= 100
+        ):
+            raise ConfigError(
+                f"notify.min_risk must be from 0 to 100, got {min_risk!r}"
+            )
+
+        # The value is a secret, so the message does not repeat it.
+
+        if not isinstance(self.get("notify.discord.webhook_url"), (str, type(None))):
+            raise ConfigError("notify.discord.webhook_url must be text or null")
+
         directory = self.get("rules.directory")
 
         if directory is not None and not isinstance(directory, str):
@@ -679,6 +704,34 @@ class Config:
 
         return self.get("collection.windows.password")
 
+    @property
+    def discord_webhook(self) -> Optional[str]:
+        """
+        Where to send notifications, or None if they are off.
+
+        HOMESOC_DISCORD_WEBHOOK comes before the config file. The address
+        is a secret: anyone who has it can post to the channel.
+        """
+
+        return (
+            os.environ.get("HOMESOC_DISCORD_WEBHOOK")
+            or self.get("notify.discord.webhook_url")
+            or None
+        )
+
+    @property
+    def secrets_exposed(self) -> bool:
+        """Whether other users can read secrets in the config file."""
+
+        if self.source is None or os.name != "posix":
+            return False
+
+        has_secret = self.get("notify.discord.webhook_url") or self.get(
+            "collection.windows.password"
+        )
+
+        return bool(has_secret and self.source.stat().st_mode & 0o077)
+
     def ensure_directories(self) -> None:
         """Create the directories the pipeline writes into."""
 
@@ -696,48 +749,3 @@ class Config:
     def __repr__(self) -> str:
         origin = self.source or "built-in defaults"
         return f"<Config source={origin} home={self.home}>"
-
-
-# =============================================
-# MANUAL CHECK
-# =============================================
-#
-#   python3 -m homesoc.common.config
-#
-# Prints the resolved configuration so you can confirm what the
-# pipeline will actually use before any of it runs.
-# =============================================
-
-
-if __name__ == "__main__":
-
-    import json
-    import sys
-
-    try:
-        config = Config.load()
-
-    except ConfigError as error:
-        print(f"[!] {error}")
-        sys.exit(1)
-
-    print(f"[+] Source: {config.source or 'built-in defaults'}")
-
-    if config.unknown_keys:
-        print("[!] Unrecognised keys (typos?):")
-        for key in config.unknown_keys:
-            print(f"    {key}")
-
-    print("\n[+] Resolved paths:")
-    print(f"    home:              {config.home}")
-    print(f"    logs:              {config.log_dir}")
-    print(f"    dashboard:         {config.dashboard_file}")
-    print(f"    database:          {config.database_path}")
-    print(f"    backups:           {config.backup_dir}")
-    print(f"    run log:           {config.run_log}")
-    print(f"    linux auth log:    {config.linux_auth_log}")
-
-    print("\n[+] Typed values:")
-
-    print("\n[+] Merged configuration:")
-    print(json.dumps(config.as_dict(), indent=2, default=str))
