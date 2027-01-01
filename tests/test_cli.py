@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import contextlib
 import io
+import os
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -14,6 +16,7 @@ import yaml
 from test_parsers import FIXTURES
 
 from homesoc.cli import main
+from homesoc.collect import CollectionError
 from homesoc.collect import linux as linux_collector
 from homesoc.common.config import DEFAULTS, Config, ConfigError
 from homesoc.common.log import reset_logging
@@ -41,6 +44,8 @@ class CommandTestCase(unittest.TestCase):
                 "linux": {
                     "auth_log": str(FIXTURES / "linux_attacks.log"),
                     "collect_journal": False,
+                    # The sample is as old as this copy of the repository.
+                    "max_quiet_hours": None,
                 }
             },
             **settings,
@@ -91,7 +96,7 @@ class CommandTests(CommandTestCase):
 
     def test_each_stage_alone(self):
 
-        for stage in ("collect", "ingest", "analyze", "incidents", "respond", "dashboard"):
+        for stage in ("collect", "health", "ingest", "analyze", "incidents", "respond", "dashboard"):
             with self.subTest(stage):
                 self.homesoc(stage)
 
@@ -218,7 +223,7 @@ class CommandTests(CommandTestCase):
 
         output = self.homesoc("run", code=1)
 
-        self.assertIn("log not found", output)
+        self.assertIn("/nonexistent not found", output)
         self.assertIn("1 failed stage(s)", output)
 
 
@@ -243,10 +248,33 @@ class CollectTests(CommandTestCase):
     def test_failed_copy_is_not_a_success(self):
 
         for error in (PermissionError(), OSError("disk full")):
-            with mock.patch("shutil.copy2", side_effect=error), self.assertLogs(
-                "homesoc", "ERROR"
+            with mock.patch("shutil.copy2", side_effect=error), self.assertRaises(
+                CollectionError
             ):
-                self.assertEqual(linux_collector.collect(self.config()), [])
+                linux_collector.collect(self.config())
+
+    def test_log_that_stopped_growing(self):
+
+        log = self.home / "auth.log"
+        log.write_text("x\n")
+
+        def collect(**limit):
+            self.configure(
+                collection={
+                    "linux": {"auth_log": str(log), "collect_journal": False, **limit}
+                }
+            )
+            return linux_collector.collect(self.config())
+
+        self.assertEqual(len(collect()), 1)
+
+        old = time.time() - 30 * 3600
+        os.utime(log, (old, old))
+
+        with self.assertRaisesRegex(CollectionError, "for 30 hours"):
+            collect()
+
+        self.assertEqual(len(collect(max_quiet_hours=None)), 1)
 
     def test_empty_log_gives_a_warning(self):
 

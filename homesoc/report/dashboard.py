@@ -15,11 +15,12 @@ import sqlite3
 from contextlib import closing
 from typing import Dict, List, NamedTuple, Tuple
 
+from homesoc.collect import runner
 from homesoc.common.log import get_logger
 from homesoc.db import alerts as alert_store
+from homesoc.db import health, open_database, timefmt
 from homesoc.db import incidents as incident_store
 from homesoc.db import mutes as mute_store
-from homesoc.db import open_database, timefmt
 from homesoc.enrich.attack import Coverage, coverage
 from homesoc.enrich.context import Context
 from homesoc.enrich.scoring import explain, factors_of
@@ -126,6 +127,17 @@ def build_action_rows(actions: List[sqlite3.Row]) -> str:
     return rows or "<tr><td colspan='6'>No response actions recorded.</td></tr>"
 
 
+def build_failing(rows: List[sqlite3.Row]) -> str:
+    """A warning for each source that is not being collected."""
+
+    return "".join(
+        f"<p class='failing'>Not collecting from {cell(row['source'])} since "
+        f"{when(row['failing_since'])}. Attacks there are not being detected."
+        f"<span class='note'><br>{cell(row['problem'])}</span></p>\n"
+        for row in rows
+    )
+
+
 def build_coverage_rows(covered: List[Coverage], counts: Dict[str, int]) -> str:
 
     rows = "".join(
@@ -218,6 +230,7 @@ TEMPLATE = """<!DOCTYPE html>
     .sev-unknown  {{ background-color: #8b949e33; color: #8b949e; }}
     .risk {{ font-size: 18px; font-weight: bold; text-align: right; }}
     .note {{ color: #8b949e; font-size: 12px; margin-top: 4px; }}
+    .failing {{ border-left: 4px solid #f85149; padding: 8px 12px; background-color: #f8514922; }}
     footer {{
         color: #8b949e;
         margin-top: 40px;
@@ -229,6 +242,7 @@ TEMPLATE = """<!DOCTYPE html>
 
 <h1>Home SOC Dashboard</h1>
 <p class="subtitle">Generated {generated_at}. All times are UTC.{muted}</p>
+{failing}
 
 <div class="cards">
     <div class="card"><div class="value">{total_alerts}</div><div class="label">Total Alerts</div></div>
@@ -281,6 +295,7 @@ def generate(config) -> DashboardResult:
     with closing(open_database(config)) as conn:
 
         muted = mute_store.active(conn)
+        failing = health.failing(conn, runner.sources(config))
         techniques = alert_store.count_by_technique(conn)
         severities = alert_store.count_by_severity(conn)
         sources = alert_store.top_sources(conn, 10)
@@ -304,6 +319,7 @@ def generate(config) -> DashboardResult:
         )
         if muted
         else "",
+        failing=build_failing(failing),
         total_alerts=total_alerts,
         critical=severities.get("CRITICAL", 0),
         high=severities.get("HIGH", 0),

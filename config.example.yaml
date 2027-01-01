@@ -57,6 +57,11 @@ collection:
     auth_log: /var/log/auth.log
     collect_journal: true
 
+    # Collection counts as failing if nothing was written to auth_log for
+    # this many hours. Cron alone writes to it every hour, so silence means
+    # that logging stopped. Null turns the check off.
+    max_quiet_hours: 24
+
   windows:
     # The SOC server pulls from this endpoint over WinRM (ADR 0002).
     # Leave null to disable Windows collection entirely -- homesoc
@@ -169,6 +174,10 @@ incidents:
 notify:
   # Only for incidents with at least this risk score (0 to 100).
   min_risk: 60
+
+  # Also send a message when a source could not be collected from for this
+  # long, and another when it works again.
+  collection_failing_minutes: 30
 
   discord:
     # From the channel's settings: Integrations, Webhooks. Null means off.

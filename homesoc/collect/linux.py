@@ -24,10 +24,12 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import List, Optional
 
+from homesoc.collect import CollectionError
 from homesoc.common.log import get_logger
 
 logger = get_logger(__name__)
@@ -42,39 +44,33 @@ def timestamp_suffix(now: Optional[datetime] = None) -> str:
     return (now or datetime.now()).strftime("%Y-%m-%d_%H-%M-%S")
 
 
-def collect_auth_log(config, suffix: str) -> Optional[Path]:
+def collect_auth_log(config, suffix: str) -> Path:
     """
     Copy the authentication log into the SOC log directory.
 
-    Returns the destination path, or None if the copy failed.
+    Returns the copy. Raises :class:`CollectionError` if there is none.
     """
 
     source = config.linux_auth_log
-
-    if not source.exists():
-        logger.error("Authentication log not found: %s", source)
-        logger.error(
-            "On systems using journald only, there may be no auth.log at "
-            "all — set collection.linux.auth_log in config.yaml."
-        )
-        return None
 
     destination = config.log_dir / f"auth_{suffix}.log"
 
     try:
         shutil.copy2(source, destination)
 
-    except PermissionError:
-        logger.error("Permission denied reading %s", source)
-        logger.error(
-            "auth.log is normally root:adm 0640 — add your user to the "
-            "'adm' group, or run collection with sudo."
-        )
-        return None
+    except FileNotFoundError as error:
+        raise CollectionError(
+            f"{source} not found; set collection.linux.auth_log in config.yaml "
+            "(a system that only uses journald has no auth.log)"
+        ) from error
+
+    except PermissionError as error:
+        raise CollectionError(
+            f"Permission denied reading {source}; add your user to the 'adm' group"
+        ) from error
 
     except OSError as error:
-        logger.error("Could not copy %s: %s", source, error)
-        return None
+        raise CollectionError(f"Could not copy {source}: {error}") from error
 
     size = destination.stat().st_size
 
@@ -152,9 +148,36 @@ def collect_journal(config, suffix: str) -> Optional[Path]:
     return destination
 
 
+def check_not_silent(config) -> None:
+    """
+    Raise :class:`CollectionError` if nothing is written to the log.
+
+    Reading a file that no longer grows works every time. Cron alone
+    logs a session every hour on a normal server, so a day without a
+    line means that logging itself stopped.
+    """
+
+    limit = config.get("collection.linux.max_quiet_hours")
+
+    if limit is None:
+        return
+
+    hours = (time.time() - config.linux_auth_log.stat().st_mtime) / 3600
+
+    if hours > limit:
+        raise CollectionError(
+            f"Nothing was written to {config.linux_auth_log} for {hours:.0f} "
+            "hours; is rsyslog running?"
+        )
+
+
 def collect(config) -> List[Path]:
     """
-    Run Linux collection. Returns the files successfully collected.
+    Run Linux collection. Returns the files collected.
+
+    Raises :class:`CollectionError` if the authentication log could not
+    be collected, or has stopped growing. In the second case its copy is
+    kept and will still be ingested.
     """
 
     config.ensure_directories()
@@ -163,12 +186,7 @@ def collect(config) -> List[Path]:
 
     logger.info("Collecting Linux logs into %s", config.log_dir)
 
-    collected = []
-
-    auth_log = collect_auth_log(config, suffix)
-
-    if auth_log:
-        collected.append(auth_log)
+    collected = [collect_auth_log(config, suffix)]
 
     if config.get("collection.linux.collect_journal"):
 
@@ -180,10 +198,8 @@ def collect(config) -> List[Path]:
     else:
         logger.debug("Journal collection disabled in config")
 
-    if not collected:
-        logger.error("Collection produced no files")
+    check_not_silent(config)
 
-    else:
-        logger.info("Collection complete: %d file(s)", len(collected))
+    logger.info("Collection complete: %d file(s)", len(collected))
 
     return collected

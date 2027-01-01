@@ -166,28 +166,50 @@ def cmd_config(config, args) -> int:
 def cmd_collect(config, args) -> int:
     """Collect logs from configured sources."""
 
-    from homesoc.collect import linux
+    from homesoc.collect import runner
 
-    collected = linux.collect(config)
+    return EXIT_FAILED if runner.collect_all(config).failed else EXIT_OK
 
-    # Windows collection's success/failure doesn't drive this command's
-    # exit code yet. "No new events since last time" is now a normal,
-    # frequent outcome of incremental collection (pass 2e) rather than
-    # something worth flagging — and it returns the same None a real
-    # connection failure does, distinguished only by log level. Giving
-    # the exit code a more precise opinion is Stage 8's job, once
-    # pipeline health monitoring exists to act on the distinction.
 
-    if config.windows_host:
+def cmd_health(config, args) -> int:
+    """Show whether logs are being collected from every source."""
 
-        from homesoc.collect import windows
+    from contextlib import closing
 
-        windows_file = windows.collect(config)
+    from homesoc.collect import runner
+    from homesoc.db import health, open_database
 
-        if windows_file:
-            collected.append(windows_file)
+    def when(stamp):
+        return f"{stamp[:16].replace('T', ' ')} UTC" if stamp else "never"
 
-    return EXIT_OK if collected else EXIT_FAILED
+    healthy = True
+
+    with closing(open_database(config)) as conn:
+
+        for source in runner.sources(config):
+
+            row = health.get(conn, source)
+
+            if row is None:
+                state = "not collected yet"
+            elif health.is_failing(row):
+                state = "FAILING"
+            else:
+                state = "ok"
+
+            healthy = healthy and state == "ok"
+
+            print(f"  {source.name} ({source.collector}): {state}")
+            print(f"      last collected  {when(row['last_success_at'] if row else None)}")
+            print(f"      newest event    {when(health.newest_event(conn, source))}")
+
+            if state == "FAILING":
+                print(f"      failing since   {when(row['failing_since'])}")
+                print(f"      problem         {row['problem']}")
+
+            print()
+
+    return EXIT_OK if healthy else EXIT_FAILED
 
 
 def cmd_ingest(config, args) -> int:
@@ -920,6 +942,7 @@ def cmd_run(config, args) -> int:
 COMMANDS = {
     "config": (cmd_config, "Show and check the resolved configuration"),
     "collect": (cmd_collect, "Collect logs from configured sources"),
+    "health": (cmd_health, "Show whether logs are being collected"),
     "ingest": (cmd_ingest, "Load collected logs into the database"),
     "analyze": (cmd_analyze, "Run the detection rules over stored events"),
     "alerts": (cmd_alerts, "List the most recent alerts"),

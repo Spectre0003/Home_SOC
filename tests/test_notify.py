@@ -137,7 +137,7 @@ class MessageTests(NotifyTestCase):
                 notify.notifications.Pending(row, "worse", 1)
                 for row in notify.incident_store.active(conn) * 9
             ]
-            message = discord.build(conn, found, self.config.context)
+            message = discord.build(conn, found, [], self.config.context)
 
         total = sum(
             len(e["title"]) + len(e["description"]) + len(e["footer"]["text"])

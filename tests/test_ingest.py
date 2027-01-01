@@ -276,9 +276,9 @@ class WatermarkTests(PipelineTestCase):
         fakes = {"pypsrp": types.ModuleType("pypsrp"), "pypsrp.client": module}
 
         with mock.patch.dict(sys.modules, fakes):
-            path = windows_collector.collect(self.config)
+            files = windows_collector.collect(self.config)
 
-        return path, scripts[-1]
+        return files, scripts[-1]
 
     def watermark(self):
 
@@ -287,15 +287,15 @@ class WatermarkTests(PipelineTestCase):
 
     def test_bootstrap_then_incremental(self):
 
-        path, script = self.collect(7, [win(6), win(7)])
+        files, script = self.collect(7, [win(6), win(7)])
 
-        self.assertIsNotNone(path)
+        self.assertEqual(len(files), 1)
         self.assertNotIn("EventRecordID >", script)
         self.assertEqual(self.watermark(), 7)
 
-        path, script = self.collect(7, [])
+        files, script = self.collect(7, [])
 
-        self.assertIsNone(path)
+        self.assertEqual(files, [])
         self.assertIn("EventRecordID > 7", script)
         self.assertEqual(self.watermark(), 7)
 

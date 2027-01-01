@@ -20,6 +20,7 @@ from typing import List, Optional
 
 from homesoc import __version__
 from homesoc.db import incidents as incident_store
+from homesoc.db import timefmt
 from homesoc.db.notifications import NEW, REOPENED, WORSE, Pending
 from homesoc.enrich.context import Context
 from homesoc.enrich.scoring import explain, factors_of
@@ -188,14 +189,38 @@ def _embed(conn: sqlite3.Connection, item: Pending, context: Context) -> dict:
     }
 
 
-def build(conn: sqlite3.Connection, found: List[Pending], context: Context) -> dict:
-    """One message about all of *found*, which is highest risk first."""
+def _time(stamp: str) -> str:
+    """A time that Discord shows in the reader's own time zone."""
 
-    shown, rest = found[:MAX_SHOWN], found[MAX_SHOWN:]
+    return f"<t:{int(timefmt.from_db(stamp).timestamp())}:f>"
+
+
+def _health_line(row: sqlite3.Row) -> str:
+
+    name, since = code(row["source"]), _time(row["failing_since"])
+
+    if row["recovered_at"]:
+        return (
+            f"**Collecting from {name} works again.** It had failed from "
+            f"{since} to {_time(row['recovered_at'])}."
+        )
+
+    return (
+        f"**Not collecting from {name}** since {since}. Attacks there are not "
+        f"being detected.\n{code(row['problem'])}"
+    )
+
+
+def _incident_lines(found: List[Pending]) -> List[str]:
+
+    if not found:
+        return []
 
     number = len(found)
 
     content = f"**{number} incident{'s' if number > 1 else ''} to look at**"
+
+    rest = found[MAX_SHOWN:]
 
     if rest:
 
@@ -206,10 +231,26 @@ def build(conn: sqlite3.Connection, found: List[Pending], context: Context) -> d
         if len(refs) > 20:
             content += f" and {len(refs) - 20} more"
 
+    return [content]
+
+
+def build(
+    conn: sqlite3.Connection,
+    found: List[Pending],
+    sources: List[sqlite3.Row],
+    context: Context,
+) -> dict:
+    """
+    One message about the incidents in *found*, highest risk first, and
+    the *sources* that stopped or started working.
+    """
+
+    lines = [_health_line(row) for row in sources] + _incident_lines(found)
+
     return {
         "username": "Home SOC",
-        "content": content,
-        "embeds": [_embed(conn, item, context) for item in shown],
+        "content": "\n\n".join(lines),
+        "embeds": [_embed(conn, item, context) for item in found[:MAX_SHOWN]],
         # Nobody is ever notified by name, whatever the text contains.
         "allowed_mentions": {"parse": []},
     }

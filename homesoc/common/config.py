@@ -70,6 +70,9 @@ DEFAULTS: dict = {
         "linux": {
             "auth_log": "/var/log/auth.log",
             "collect_journal": True,
+            # A log without a new line for this long means logging
+            # stopped. Null turns the check off.
+            "max_quiet_hours": 24,
         },
         "windows": {
             # Populated in Stage 2 pass 2e, which inverts collection to
@@ -114,6 +117,8 @@ DEFAULTS: dict = {
     "notify": {
         # Incidents with a lower risk score are not worth a message.
         "min_risk": 60,
+        # A source must have been failing this long to be worth a message.
+        "collection_failing_minutes": 30,
         "discord": {
             # Null turns notifications off. HOMESOC_DISCORD_WEBHOOK comes
             # first.
@@ -512,7 +517,11 @@ class Config:
             "retention.events_days",
             "incidents.gap_minutes",
             "retention.files_days",
+            "notify.collection_failing_minutes",
         ]
+
+        if self.get("collection.linux.max_quiet_hours") is not None:
+            positive_ints.append("collection.linux.max_quiet_hours")
 
         for key in positive_ints:
 

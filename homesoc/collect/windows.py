@@ -49,6 +49,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import List, Optional
 
+from homesoc.collect import CollectionError
 from homesoc.common.log import get_logger
 from homesoc.db import open_database, state
 
@@ -81,10 +82,8 @@ def decide_watermark(
     from a bounded recent window, not to keep filtering for a record ID
     that will never appear again.
 
-    *head_id* being None (the diagnostic call to find it failed) is not
-    treated as a clear — it degrades to ordinary incremental collection
-    rather than needlessly discarding a perfectly good watermark over a
-    failed side-query.
+    *head_id* being None (the endpoint's answer was not a number) is not
+    treated as a clear: that would discard a perfectly good watermark.
     """
 
     if stored_watermark is None:
@@ -123,10 +122,35 @@ def build_xpath(event_ids: List[int], watermark: Optional[int]) -> str:
 # attacker could shape — so no injection concern applies here.
 # =============================================
 
-_HEAD_SCRIPT = """
-$e = Get-WinEvent -LogName '__LOG_NAME__' -MaxEvents 1 -ErrorAction SilentlyContinue
-if ($e) { $e.RecordId } else { 0 }
-"""
+# Get-WinEvent treats "no events match" and "you may not read this log" as
+# the same kind of error, and neither reaches pypsrp: it only reports an
+# error that ends the script. So the script looks at the errors itself and
+# returns any that matters as text. Errors about single events do not
+# matter if there were events.
+
+_ERROR_MARK = "HOMESOC-ERROR:"
+
+_QUERY = """
+$events = $null
+$problems = @()
+try {
+    $events = Get-WinEvent __QUERY__ -ErrorAction SilentlyContinue -ErrorVariable problems
+} catch {
+    $problems = @($_)
+}
+$problems = @($problems | Where-Object {
+    $_ -is [System.Management.Automation.ErrorRecord] -and
+    $_.FullyQualifiedErrorId -notlike 'NoMatchingEventsFound*'
+})
+if (-not $events -and $problems.Count -gt 0) {
+    '__ERROR_MARK__' + $problems[0].Exception.Message
+}
+""".replace("__ERROR_MARK__", _ERROR_MARK)
+
+_HEAD_SCRIPT = (
+    _QUERY.replace("__QUERY__", "-LogName '__LOG_NAME__' -MaxEvents 1")
+    + "elseif ($events) { $events.RecordId } else { 0 }\n"
+)
 
 # 0x1E (ASCII Record Separator) rather than a newline. PowerShell's
 # default output formatter word-wraps long strings to whatever console
@@ -148,13 +172,17 @@ if ($e) { $e.RecordId } else { 0 }
 # newlines to mean anything during transit.
 _RECORD_SEPARATOR = "\x1e"
 
-_FETCH_SCRIPT = """
-$xpath  = '__XPATH__'
-$events = Get-WinEvent -LogName '__LOG_NAME__' -FilterXPath $xpath -MaxEvents __MAX_EVENTS__ __OLDEST_FLAG__ -ErrorAction SilentlyContinue
-if ($events) {
+_FETCH_SCRIPT = (
+    _QUERY.replace(
+        "__QUERY__",
+        "-LogName '__LOG_NAME__' -FilterXPath '__XPATH__' "
+        "-MaxEvents __MAX_EVENTS__ __OLDEST_FLAG__",
+    )
+    + """elseif ($events) {
     ($events | Sort-Object RecordId | ForEach-Object { $_.ToXml() }) -join [char]0x1E
 }
 """
+)
 
 
 def build_head_script(log_name: str = LOG_NAME) -> str:
@@ -215,6 +243,14 @@ def reconstruct_events(raw: Optional[str]) -> List[str]:
     return [chunk for chunk in collapsed.split(_RECORD_SEPARATOR) if chunk.strip()]
 
 
+def reported_error(raw: Optional[str]) -> Optional[str]:
+    """The error a script returned as text, if it returned one."""
+
+    text = " ".join((raw or "").split())
+
+    return text[len(_ERROR_MARK):] if text.startswith(_ERROR_MARK) else None
+
+
 def parse_record_ids(output: str) -> List[int]:
     """Every EventRecordID present in collected XML output."""
 
@@ -238,46 +274,61 @@ def _parse_single_int(raw: Optional[str]) -> Optional[int]:
 # =============================================
 
 
-def collect(config) -> Optional[Path]:
+def _run(client, script: str, host: str, username: str) -> str:
+    """Run *script* on the endpoint and return its output."""
+
+    try:
+        output, streams, had_errors = client.execute_ps(script)
+
+    except Exception as error:
+
+        # pypsrp raises different exceptions for a refused connection, a
+        # timeout, a wrong password and so on. All of them mean that
+        # nothing was collected.
+
+        raise CollectionError(f"Could not reach {host} over WinRM: {error}") from error
+
+    problem = reported_error(output)
+
+    if problem is None and had_errors:
+        problem = "; ".join(str(e) for e in streams.error) or "no detail"
+
+    if problem is not None:
+        raise CollectionError(
+            f"PowerShell on {host} reported: {problem} (if this is about "
+            f"permissions, check that {username} is in 'Event Log Readers')"
+        )
+
+    return output or ""
+
+
+def collect(config) -> List[Path]:
     """
     Pull new Windows Security events since the last collection.
 
-    Returns the path of the collected file, or None. None covers three
-    different situations, distinguished only by log level rather than
-    return value, since the return type here doesn't carry a reason:
-    nothing configured (debug), a real failure to connect, authenticate,
-    or run the query (error), or a perfectly normal "nothing new since
-    last time" (info). Giving the CLI's exit code its own opinion about
-    which of those should count as a pipeline failure is Stage 8's job,
-    once pipeline health monitoring exists to act on the distinction.
+    Returns the files written: one, or none if nothing was new. Raises
+    :class:`CollectionError` if it could not find out.
     """
 
     host = config.windows_host
-
-    if not host:
-        logger.debug("No Windows endpoint configured, skipping")
-        return None
 
     username = config.get("collection.windows.username")
 
     password = config.windows_winrm_password
 
     if not username or not password:
-
-        logger.error(
-            "Windows collection needs credentials — set "
-            "collection.windows.username in config.yaml and the "
-            "HOMESOC_WINRM_PASSWORD environment variable"
+        raise CollectionError(
+            "No Windows credentials: set collection.windows.username in "
+            "config.yaml and the HOMESOC_WINRM_PASSWORD environment variable"
         )
-        return None
 
     try:
         from pypsrp.client import Client
 
-    except ImportError:
-
-        logger.error("pypsrp is not installed — run: pip install pypsrp")
-        return None
+    except ImportError as error:
+        raise CollectionError(
+            "pypsrp is not installed; run: pip install pypsrp"
+        ) from error
 
     port = config.get("collection.windows.winrm_port")
 
@@ -314,34 +365,10 @@ def collect(config) -> Optional[Path]:
             connection_timeout=timeout,
         )
 
-        head_output, head_streams, head_had_errors = client.execute_ps(
-            build_head_script()
-        )
-
     except Exception as error:
+        raise CollectionError(f"Could not connect to {host}: {error}") from error
 
-        # pypsrp raises different exception types depending on what
-        # went wrong (refused connection, TLS, timeout, authentication)
-        # — all of them mean "collection didn't happen", which is what
-        # matters here; there's no different recovery for one versus
-        # another.
-
-        logger.error("Could not reach %s over WinRM: %s", host, error)
-        return None
-
-    head_id = None
-
-    if head_had_errors:
-
-        logger.warning(
-            "Could not determine %s's current log position — "
-            "proceeding without log-clear detection this run: %s",
-            host,
-            "; ".join(str(e) for e in head_streams.error) or "no detail",
-        )
-
-    else:
-        head_id = _parse_single_int(head_output)
+    head_id = _parse_single_int(_run(client, build_head_script(), host, username))
 
     effective_watermark = decide_watermark(stored_watermark, head_id)
 
@@ -371,47 +398,16 @@ def collect(config) -> Optional[Path]:
         else "bootstrapping",
     )
 
-    try:
-        output, streams, had_errors = client.execute_ps(script)
-
-    except Exception as error:
-
-        logger.error("PSRP call to %s failed: %s", host, error)
-        return None
-
-    if had_errors:
-
-        error_text = "; ".join(str(e) for e in streams.error) or "no detail"
-
-        logger.error("PowerShell reported errors on %s: %s", host, error_text)
-
-        if "denied" in error_text.lower() or "unauthorized" in error_text.lower():
-
-            logger.error(
-                "Check that %s is a member of 'Event Log Readers' and "
-                "'Remote Management Users' on %s",
-                username,
-                host,
-            )
-
-        return None
-
-    output = (output or "").strip("\ufeff \r\n")
+    output = _run(client, script, host, username).strip("\ufeff \r\n")
 
     if not output:
         logger.info("No new Windows events since the last collection")
-        return None
+        return []
 
     events_xml = reconstruct_events(output)
 
     if not events_xml:
-
-        logger.warning(
-            "PowerShell returned output but no event documents could be "
-            "recovered from it after reconstruction — not advancing the "
-            "watermark"
-        )
-        return None
+        raise CollectionError(f"{host} returned output without any events in it")
 
     # Regexing for EventRecordID only after reconstruction — the raw
     # output may have had a stray formatter-inserted newline landing
@@ -424,12 +420,7 @@ def collect(config) -> Optional[Path]:
     record_ids = parse_record_ids(joined)
 
     if not record_ids:
-
-        logger.warning(
-            "Windows returned output with no recognisable EventRecordID "
-            "— not advancing the watermark"
-        )
-        return None
+        raise CollectionError(f"{host} returned events without record IDs")
 
     new_watermark = max(record_ids)
 
@@ -463,4 +454,4 @@ def collect(config) -> Optional[Path]:
         new_watermark,
     )
 
-    return destination
+    return [destination]
