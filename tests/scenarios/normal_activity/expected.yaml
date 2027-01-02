@@ -1,0 +1,5 @@
+name: normal_activity
+description: Ordinary logins with a single mistype. Nothing should fire.
+expect: []
+no_other_alerts: true
+incidents: 0

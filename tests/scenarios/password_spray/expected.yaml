@@ -1,0 +1,9 @@
+name: password_spray
+description: Five different accounts tried from 203.0.113.77 in one minute.
+expect:
+  - rule: linux-password-spray
+    severity: HIGH
+    source: 203.0.113.77
+forbid:
+  - correlated-failures-then-success
+incidents: 1

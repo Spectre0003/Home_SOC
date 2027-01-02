@@ -1,0 +1,1 @@
+<Event xmlns='http://schemas.microsoft.com/win/2004/08/events/event'><System><EventID>4624</EventID><TimeCreated SystemTime='2026-11-06T12:00:00.1234567Z'/><EventRecordID>1</EventRecordID><Computer>WIN</Computer></System><EventData><Data Name='TargetUserName'>administrator</Data><Data Name='IpAddress'>8.8.4.4</Data><Data Name='LogonType'>10</Data></EventData></Event>

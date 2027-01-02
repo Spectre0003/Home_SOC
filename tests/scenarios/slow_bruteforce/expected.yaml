@@ -1,0 +1,10 @@
+name: slow_bruteforce
+description: Eleven failures from 198.51.100.90, two hours apart over twenty hours.
+expect:
+  - rule: linux-slow-brute-force
+    severity: MEDIUM
+    source: 198.51.100.90
+forbid:
+  - linux-brute-force-source
+  - linux-failed-logins
+incidents: 1

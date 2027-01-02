@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "homesoc"
-version = "1.9.1"
+version = "2.0.0.dev0"
 description = "A small, self-built security operations centre pipeline"
 readme = "README.md"
 requires-python = ">=3.9"

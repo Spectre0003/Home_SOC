@@ -1,0 +1,5 @@
+2026-11-05T12:00:00.000000+00:00 soc sshd[300]: Failed password for root from 203.0.113.77 port 40300 ssh2
+2026-11-05T12:00:01.000000+00:00 soc sshd[301]: Failed password for admin from 203.0.113.77 port 40301 ssh2
+2026-11-05T12:00:02.000000+00:00 soc sshd[302]: Failed password for test from 203.0.113.77 port 40302 ssh2
+2026-11-05T12:00:03.000000+00:00 soc sshd[303]: Failed password for oracle from 203.0.113.77 port 40303 ssh2
+2026-11-05T12:00:04.000000+00:00 soc sshd[304]: Failed password for postgres from 203.0.113.77 port 40304 ssh2

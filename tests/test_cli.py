@@ -217,14 +217,18 @@ class CommandTests(CommandTestCase):
         self.assertEqual(self.homesoc("collect", "-q"), "")
         self.assertIn("finding(s)", self.homesoc("-v", "analyze"))
 
-    def test_a_failed_stage_is_reported(self):
+    def test_an_unreachable_source_does_not_fail_the_run(self):
 
+        # A source that can't be collected is reported via health, not by
+        # failing the whole run -- otherwise the service is red whenever the
+        # Windows box is off. A genuine stage error still fails the run
+        # (see test_continuous.RunTests.test_broken_stage_does_not_stop_the_rest).
         self.configure(collection={"linux": {"auth_log": "/nonexistent"}})
 
-        output = self.homesoc("run", code=1)
+        output = self.homesoc("run")
 
-        self.assertIn("/nonexistent not found", output)
-        self.assertIn("1 failed stage(s)", output)
+        self.assertIn("Could not collect", output)
+        self.assertIn("Pipeline complete", output)
 
 
 class CollectTests(CommandTestCase):

@@ -1,0 +1,9 @@
+name: windows_rdp
+description: A remote desktop logon (type 10) from a public internet address.
+expect:
+  - rule: windows-rdp-public-source
+    severity: HIGH
+    source: 8.8.4.4
+    account: administrator
+no_other_alerts: true
+incidents: 1

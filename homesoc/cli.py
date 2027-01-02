@@ -168,7 +168,22 @@ def cmd_collect(config, args) -> int:
 
     from homesoc.collect import runner
 
-    return EXIT_FAILED if runner.collect_all(config).failed else EXIT_OK
+    result = runner.collect_all(config)
+
+    # A source being unreachable is not a pipeline failure: it is recorded
+    # in the health table and, after a while, sent as a notification -- the
+    # considered channel for "a source stopped". Failing the run as well
+    # would turn the systemd service red whenever the Windows VM is off,
+    # and a status that is always red is one you stop reading. A genuine
+    # error (a bug, a broken database) still raises and fails the run.
+
+    if result.failed:
+        logger.warning(
+            "Could not collect from: %s (see 'homesoc health')",
+            ", ".join(result.failed),
+        )
+
+    return EXIT_OK
 
 
 def cmd_health(config, args) -> int:
@@ -725,6 +740,49 @@ def cmd_coverage(config, args) -> int:
     return EXIT_OK
 
 
+def cmd_replay(config, args) -> int:
+    """Replay captured scenarios against the rules."""
+
+    from pathlib import Path
+
+    from homesoc import replay
+
+    try:
+        directories = []
+        for path in args.paths:
+            directories += replay.discover(Path(path))
+
+    except replay.ScenarioError as error:
+        logger.error("%s", error)
+        return EXIT_USAGE
+
+    passed = True
+
+    for directory in directories:
+
+        try:
+            result = replay.run(replay.load_scenario(directory))
+
+        except replay.ScenarioError as error:
+            logger.error("%s", error)
+            passed = False
+            continue
+
+        print(f"{'PASS' if result.ok else 'FAIL'}  {result.scenario}")
+
+        for check in result.checks:
+            print(f"    {'ok' if check.ok else 'XX'}  {check.detail}")
+
+        passed = passed and result.ok
+
+    if not passed:
+        logger.warning("Some scenarios failed")
+        return EXIT_FAILED
+
+    logger.info("%d scenario(s) passed", len(directories))
+    return EXIT_OK
+
+
 def _format_bytes(size: int) -> str:
 
     if size < 1024:
@@ -1110,6 +1168,7 @@ COMMANDS = {
     "notify": (cmd_notify, "Send a message about new incidents"),
     "rules": (cmd_rules, "List or check the detection rules"),
     "coverage": (cmd_coverage, "Show which ATT&CK techniques are detected"),
+    "replay": (cmd_replay, "Replay captured scenarios against the rules"),
     "db": (cmd_db, "Manage the SQLite datastore (migrate, stats, prune, ...)"),
     "run": (cmd_run, "Run the full pipeline"),
     "schedule": (cmd_schedule, "Run the pipeline by itself, with a timer"),
@@ -1322,6 +1381,14 @@ def build_parser() -> argparse.ArgumentParser:
                 "--layer",
                 metavar="FILE",
                 help="Write a layer file for MITRE's ATT&CK Navigator",
+            )
+
+        if name == "replay":
+            subparser.add_argument(
+                "paths",
+                nargs="+",
+                metavar="DIR",
+                help="A scenario directory, or a directory of scenarios",
             )
 
         if name == "rules":

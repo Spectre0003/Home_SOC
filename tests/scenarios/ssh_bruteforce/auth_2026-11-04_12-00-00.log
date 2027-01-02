@@ -1,0 +1,7 @@
+2026-11-04T12:00:00.000000+00:00 soc sshd[100]: Failed password for admin from 198.51.100.50 port 40100 ssh2
+2026-11-04T12:00:01.000000+00:00 soc sshd[101]: Failed password for admin from 198.51.100.50 port 40101 ssh2
+2026-11-04T12:00:02.000000+00:00 soc sshd[102]: Failed password for admin from 198.51.100.50 port 40102 ssh2
+2026-11-04T12:00:03.000000+00:00 soc sshd[103]: Failed password for admin from 198.51.100.50 port 40103 ssh2
+2026-11-04T12:00:04.000000+00:00 soc sshd[104]: Failed password for admin from 198.51.100.50 port 40104 ssh2
+2026-11-04T12:00:05.000000+00:00 soc sshd[105]: Failed password for admin from 198.51.100.50 port 40105 ssh2
+2026-11-04T12:00:30.000000+00:00 soc sshd[200]: Accepted password for admin from 198.51.100.50 port 40200 ssh2

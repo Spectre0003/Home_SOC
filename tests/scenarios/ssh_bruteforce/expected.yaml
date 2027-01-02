@@ -1,0 +1,15 @@
+name: ssh_bruteforce
+description: Six failed SSH logins for one account from 198.51.100.50, then a success.
+expect:
+  - rule: linux-failed-logins
+    severity: MEDIUM
+  - rule: linux-brute-force-source
+    severity: HIGH
+    source: 198.51.100.50
+  - rule: correlated-failures-then-success
+    severity: CRITICAL
+    account: admin
+forbid:
+  - linux-password-spray
+  - windows-rdp-public-source
+incidents: 1

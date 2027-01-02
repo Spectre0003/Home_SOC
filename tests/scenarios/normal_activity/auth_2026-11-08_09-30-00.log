@@ -1,0 +1,4 @@
+2026-11-08T09:00:00.000000+00:00 soc sshd[500]: Accepted password for alice from 192.168.8.20 port 40500 ssh2
+2026-11-08T09:05:00.000000+00:00 soc sshd[501]: Accepted password for bob from 192.168.8.21 port 40501 ssh2
+2026-11-08T09:10:00.000000+00:00 soc sshd[502]: Failed password for alice from 192.168.8.20 port 40502 ssh2
+2026-11-08T09:11:00.000000+00:00 soc sshd[503]: Accepted password for alice from 192.168.8.20 port 40503 ssh2

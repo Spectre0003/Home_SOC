@@ -266,7 +266,7 @@ class HealthCommandTests(CommandTestCase):
         self.configure(
             collection={"linux": {"auth_log": "/gone<b>"}}
         )
-        self.homesoc("run", code=1)
+        self.homesoc("run")   # an unreachable source no longer fails the run
 
         self.assertIn("FAILING", self.homesoc("health", code=1))
 
