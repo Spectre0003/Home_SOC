@@ -93,17 +93,21 @@ def connect(
     instead of quietly making an empty one -- read-only commands should
     report "no database yet", not leave one behind.
 
-    *read_only* sets ``PRAGMA query_only`` so the connection cannot write,
-    and skips the journal-mode and synchronous pragmas, which are the
-    writer's concern. The file is still opened read/write at the OS level
-    (WAL needs that to coordinate with the writer), so this is SQLite's
-    guarantee, not the filesystem's -- enough to keep the web view honest,
-    not a substitute for running it as a user who lacks write permission.
+    *read_only* opens the file in SQLite's ``mode=ro``: the OS handle is
+    read-only, so the connection cannot write even if it tried, and the
+    process needs no write permission on the database or its directory.
+    That lets the web service run with the whole filesystem read-only to it
+    (ADR 0011). It reads a live WAL database through the shared-memory file
+    the writer maintains, so it still sees the newest committed data. It
+    implies *create* False: a missing database is reported, never made.
     """
 
     _check_sqlite_version()
 
     path = Path(path)
+
+    if read_only:
+        create = False
 
     if not path.exists():
 
@@ -115,11 +119,21 @@ def connect(
         _create_private_file(path)
 
     try:
-        conn = sqlite3.connect(
-            path,
-            timeout=busy_timeout_ms / 1000,
-            isolation_level=None,
-        )
+        if read_only:
+            # as_uri() encodes spaces and other characters in the path.
+            conn = sqlite3.connect(
+                f"{path.as_uri()}?mode=ro",
+                uri=True,
+                timeout=busy_timeout_ms / 1000,
+                isolation_level=None,
+            )
+
+        else:
+            conn = sqlite3.connect(
+                path,
+                timeout=busy_timeout_ms / 1000,
+                isolation_level=None,
+            )
 
     except sqlite3.Error as error:
         raise DatabaseError(f"Could not open {path}: {error}") from error
@@ -130,12 +144,14 @@ def connect(
         # busy_timeout first: the pragmas below can themselves contend
         # for a lock when another process is mid-write.
         conn.execute(f"PRAGMA busy_timeout = {int(busy_timeout_ms)}")
-        conn.execute("PRAGMA foreign_keys = ON")
 
         if read_only:
+            # mode=ro already forbids writes; this states the intent and
+            # guards the connection if the open mode ever changes.
             conn.execute("PRAGMA query_only = ON")
 
         else:
+            conn.execute("PRAGMA foreign_keys = ON")
             conn.execute("PRAGMA journal_mode = WAL")
             conn.execute("PRAGMA synchronous = NORMAL")
 

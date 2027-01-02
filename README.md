@@ -6,7 +6,7 @@ A small, custom Security Operations Center (SOC) lab built to learn and demonstr
 
 ## Current Progress
 
-v1.0 completed the core SOC detection and reporting pipeline. v1.1 restructured that pipeline into an installable, configurable Python package. v1.2 replaced regex-scraped log lines with a normalized event schema and real parsers, and replaced the manual Windows collection script with an automated WinRM pull — verified against real Linux and Windows data, including a live diagnosis and fix of a genuine data-corruption bug. v1.3 moved everything the pipeline remembers into a SQLite database, so each finding is recorded once however often the pipeline runs. v1.4 moved the detections out of Python into rule files, so adding a detection means adding a file. v1.5 runs every check automatically on each push, and closed a hole that let an attacker forge log entries through the username they tried. v1.6 gives every alert a risk score, based on what is known about the machine, account and source, and shows how the score came about. v1.7 turns alerts into cases: one for each attack, which can be investigated, closed with a verdict, and reopened. v1.8 makes it run by itself every few minutes, send a message when something happens, and notice when it can no longer see.
+v1.0 completed the core SOC detection and reporting pipeline. v1.1 restructured that pipeline into an installable, configurable Python package. v1.2 replaced regex-scraped log lines with a normalized event schema and real parsers, and replaced the manual Windows collection script with an automated WinRM pull — verified against real Linux and Windows data, including a live diagnosis and fix of a genuine data-corruption bug. v1.3 moved everything the pipeline remembers into a SQLite database, so each finding is recorded once however often the pipeline runs. v1.4 moved the detections out of Python into rule files, so adding a detection means adding a file. v1.5 runs every check automatically on each push, and closed a hole that let an attacker forge log entries through the username they tried. v1.6 gives every alert a risk score, based on what is known about the machine, account and source, and shows how the score came about. v1.7 turns alerts into cases: one for each attack, which can be investigated, closed with a verdict, and reopened. v1.8 makes it run by itself every few minutes, send a message when something happens, and notice when it can no longer see. v1.9 adds a read-only web dashboard, with filtering, metrics and charts.
 
 - Linux log collection
 - Linux authentication and sudo analysis
@@ -27,9 +27,10 @@ v1.0 completed the core SOC detection and reporting pipeline. v1.1 restructured 
 - Test suite with log samples, run by CI on every push (v1.5)
 - Risk scores with reasons, and an ATT&CK coverage map (v1.6)
 - Incidents as cases, with verdicts, a permanent history and muting (v1.7)
-- **Unattended operation, Discord notifications and health checks (v1.8)**
+- Unattended operation, Discord notifications and health checks (v1.8)
+- **Read-only web dashboard, with metrics and charts (v1.9)**
 
-**Current stage:** v1.8 complete. See `ROADMAP.md` for the ten-stage plan through v2.0.
+**Current stage:** v1.9 complete. See `ROADMAP.md` for the ten-stage plan through v2.0.
 
 ## Installation
 
@@ -187,6 +188,52 @@ $ homesoc health
 
 If something fails for 30 minutes, you get a message, and another when it works again. The dashboard shows it too. Logs are read on from where collection stopped, so a gap is filled afterwards as long as the source still has its logs.
 
+## Dashboard
+
+A read-only web view of the data, for filtering and metrics. It serves on
+`127.0.0.1` only; over VS Code Remote-SSH that port is forwarded to your browser.
+
+```bash
+homesoc web                     # http://127.0.0.1:8787, Ctrl-C to stop
+```
+
+Installed as a service, it stays up and restarts on failure:
+
+```bash
+homesoc schedule install        # sets up the pipeline timer AND the dashboard
+homesoc schedule status
+```
+
+**Pages**
+
+- **Incidents** (`/`): the queue, with filters for status, severity, risk, platform,
+  account, source and a time window, and sortable columns. This is where you answer
+  "what happened on the Windows host between 14:00 and 15:00, and which were false
+  positives" in one view.
+- **Incident** (`/incident/N`): the risk breakdown, every alert, the event timeline, the
+  simulated response, and the full history.
+- **Metrics** (`/metrics`): mean time to detect and to resolve; alerts per day;
+  incidents per day by severity; rule efficacy (per rule, how its incidents were judged);
+  and the most-targeted accounts.
+- **Sources** (`/sources`): every source address, riskiest first, each linking to its
+  incidents.
+
+**Read-only, and meant for localhost.** The dashboard opens the database in SQLite's
+`mode=ro`, so it cannot write, and its systemd unit runs with the whole filesystem
+read-only to it. Changing an incident is done with `homesoc incident`, not the web UI —
+the page shows you the command. Charts use a vendored copy of Chart.js, so the page needs
+no network. Mean time to detect is a *latency* — from an attack's first event to the
+alert being recorded — so it is shaped by the polling interval; data loaded long after
+the fact reads as inflated, which is expected.
+
+**Exposing it beyond localhost** is possible by changing `web.host`, but do not without
+adding authentication and TLS first: it shows everything and, though it cannot write,
+it should not be open on a network. The static export below is the safe way to share a
+snapshot.
+
+`homesoc dashboard` still writes the self-contained `dashboard.html` for a screenshot or
+an offline copy; the web app is the interface, the file is an export.
+
 ## Architecture
 
 ```text
@@ -297,12 +344,18 @@ homesoc/
 |   |   +-- summary.py
 |   |   +-- incidents.py
 |   |   +-- dashboard.py
+|   |   +-- metrics.py            # operational metrics (v1.9)
 |   |
 |   +-- respond/
 |   |   +-- actions.py
 |   |
 |   +-- notify/                  # messages to Discord (v1.8)
-|       +-- discord.py
+|   |   +-- discord.py
+|   |
+|   +-- web/                     # read-only dashboard (v1.9)
+|       +-- __init__.py           # the Flask app, routes, read-only DB
+|       +-- templates/            # queue, incident, metrics, sources
+|       +-- static/               # CSS, vendored Chart.js
 |
 +-- tests/                       # unit and end-to-end tests
 |   +-- fixtures/                # log samples and the expected result
@@ -654,6 +707,12 @@ The changes a person can make to an incident, which of them are possible in each
 ### `homesoc/respond/actions.py`
 Records the **simulated** response each rule calls for, once per incident: `block_ip` for the source address, or `ticket`. Nothing is carried out. No firewall rule, `hosts.deny` entry or outside ticket is made, and the database accepts no status other than `simulated`.
 
+### `homesoc/report/metrics.py`
+The operational metrics — detection and resolution times, alerts and incidents over time, rule efficacy, source summaries — as pure queries, so the web layer and any later report share one source of truth.
+
+### `homesoc/web/`
+The read-only dashboard (ADR 0011). A Flask app that opens the database `mode=ro` and renders it; it imports no code that writes. Templates escape every value, so attacker-chosen text such as an account name is shown, not run. Filter values are bound and the sort column is from a fixed set. Charts use a vendored Chart.js, so the page needs no network.
+
 ### `homesoc/report/dashboard.py`
 Writes a single self-contained `dashboard.html` with no external CSS or JS, so it works fully offline. Shows summary counts, top source addresses, open incidents by highest risk with the reasons for each score, ATT&CK coverage, and recent response actions.
 
@@ -799,6 +858,15 @@ The two attack samples raise 11 alerts from five separate attacks, and give exac
 **Fix:** the scripts look at the errors themselves and return them as text. "No events match" is still not an error. The test runs them in PowerShell, which GitHub's runners have.
 
 Reading on in a log was tested with the real `logrotate`, through four rotations with lines written in between, and every line arrived. systemd's own checker accepts the generated units, also for a folder with spaces and special characters in its name.
+
+### v1.9 verification
+
+The web layer is covered by tests driving Flask's test client: the queue filters
+(including the platform-and-time-window query the stage is measured by), the incident
+page, the metrics and source views, and the charts' data. Security is asserted, not
+assumed: a read-only connection rejects a write, a crafted `?sort=` changes nothing, and
+an account name containing `<script>` renders escaped. systemd's own checker accepts the
+three generated units, the web one included.
 
 ## Testing
 

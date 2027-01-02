@@ -250,6 +250,13 @@ class ScheduleTests(CommandTestCase):
         self.assertIn(f'--config" "{self.path.resolve()}" "run"', output)
         self.assertIn("OnCalendar=*:0/5", output)
 
+        # The web service runs the dashboard, read-only: no writable paths.
+        self.assertIn('"web"', output)
+        self.assertIn("homesoc-web.service", output)
+        web = output.split("homesoc-web.service", 1)[1]
+        self.assertIn("ProtectHome=read-only", web)
+        self.assertNotIn("ReadWritePaths", web)
+
     @unittest.skipUnless(shutil.which("systemd-analyze"), "needs systemd")
     def test_systemd_accepts_the_units(self):
 
@@ -265,7 +272,7 @@ class ScheduleTests(CommandTestCase):
 
             done = subprocess.run(
                 ["systemd-analyze", "verify", self.home / schedule.SERVICE,
-                 self.home / schedule.TIMER],
+                 self.home / schedule.TIMER, self.home / schedule.WEB_SERVICE],
                 capture_output=True, text=True, check=False,
             )
 
@@ -289,6 +296,7 @@ class ScheduleTests(CommandTestCase):
 
             self.assertTrue(all(command[0] == "sudo" for command in commands))
             self.assertIn(["sudo", "systemctl", "restart", "homesoc.timer"], commands)
+            self.assertIn(["sudo", "systemctl", "restart", "homesoc-web.service"], commands)
 
             self.homesoc("schedule", "status")
             self.homesoc("schedule", "remove")

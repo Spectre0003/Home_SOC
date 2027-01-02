@@ -4,9 +4,9 @@
 
 The Home SOC has completed its full pipeline — collection, analysis, detection, correlation, alerting, incident reporting, automated response, dashboard, and end-to-end attack scenario testing against both Linux and Windows targets.
 
-v1.1 restructured that pipeline into an installable Python package with external configuration, shared libraries, structured logging, and a single CLI. v1.2 replaced regex-scraped log lines with a normalized event schema and real parsers for both platforms, and replaced the manual, push-based Windows collector with an automated WinRM pull. Both were verified against real Linux and Windows data — the Windows side required a live diagnosis and fix of a genuine output-corruption bug, documented in ADR 0003. v1.3 replaced the flat files that held alerts, incidents, actions and state with a SQLite database. v1.4 replaced the hardcoded detectors with a rule engine and a set of YAML rules. v1.5 added continuous integration and a structural log parser. v1.6 added context and risk scores to alerts. v1.7 made incidents into cases, one for each attack. v1.8 runs the pipeline on a timer, sends notifications, and watches its own health.
+v1.1 restructured that pipeline into an installable Python package with external configuration, shared libraries, structured logging, and a single CLI. v1.2 replaced regex-scraped log lines with a normalized event schema and real parsers for both platforms, and replaced the manual, push-based Windows collector with an automated WinRM pull. Both were verified against real Linux and Windows data — the Windows side required a live diagnosis and fix of a genuine output-corruption bug, documented in ADR 0003. v1.3 replaced the flat files that held alerts, incidents, actions and state with a SQLite database. v1.4 replaced the hardcoded detectors with a rule engine and a set of YAML rules. v1.5 added continuous integration and a structural log parser. v1.6 added context and risk scores to alerts. v1.7 made incidents into cases, one for each attack. v1.8 runs the pipeline on a timer, sends notifications, and watches its own health. v1.9 adds a read-only web dashboard.
 
-**Current phase:** v1.8 complete. Stage 9 (interactive dashboard and metrics) is next. See `ROADMAP.md`.
+**Current phase:** v1.9 complete. Stage 10 (detection validation harness and v2.0 release) is next. See `ROADMAP.md`.
 
 ## 2. Architecture
 
@@ -177,12 +177,18 @@ homesoc/
 |   |   +-- summary.py
 |   |   +-- incidents.py
 |   |   +-- dashboard.py
+|   |   +-- metrics.py            # operational metrics (v1.9)
 |   |
 |   +-- respond/
 |   |   +-- actions.py
 |   |
 |   +-- notify/                  # messages to Discord (v1.8)
-|       +-- discord.py
+|   |   +-- discord.py
+|   |
+|   +-- web/                     # read-only dashboard (v1.9)
+|       +-- __init__.py           # the Flask app, routes, read-only DB
+|       +-- templates/            # queue, incident, metrics, sources
+|       +-- static/               # CSS, vendored Chart.js
 |
 +-- tests/                       # unit and end-to-end tests
 |   +-- fixtures/                # log samples and the expected result
@@ -350,6 +356,19 @@ Validation covers threshold ranges, severity names, WinRM port range and auth me
 - Text from logs is shown as code and mentions are off. The webhook address is a secret: it is never logged, only Discord's hosts are accepted, and redirects are not followed.
 - Health is also shown by `homesoc health` and on the dashboard.
 
+### The web dashboard
+```text
+ browser  --(localhost, forwarded by VS Code)-->  homesoc web
+                                                     Flask, read-only
+                                                     mode=ro connection
+                                                        |
+                                              reads the same homesoc.db
+```
+
+- `web/` renders the data and never writes it. The database is opened `mode=ro`, so the OS handle cannot write; the systemd unit then runs the service with the whole filesystem read-only to it (ADR 0011).
+- `report/metrics.py` holds the metrics as pure queries. The web layer is a reader of the same logic the CLI uses; the incident state machine stays only in `cases.py`.
+- Every value is escaped in the template, filter values are bound, and the sort column is whitelisted, because alerts carry attacker-chosen text.
+
 ### Orchestration
 ```text
  homesoc.timer  ---every 5 minutes--->  homesoc.service  --->  homesoc run
@@ -417,7 +436,8 @@ Validation covers threshold ranges, severity names, WinRM port range and auth me
 | Stage 5 — test suite and CI (v1.5) | Complete |
 | Stage 6 — enrichment and risk scoring (v1.6) | Complete |
 | Stage 7 — incident lifecycle (v1.7) | Complete |
-| **Stage 8 — continuous ingestion and notifications (v1.8)** | **Complete** |
+| Stage 8 — continuous ingestion and notifications (v1.8) | Complete |
+| **Stage 9 — interactive dashboard and metrics (v1.9)** | **Complete** |
 | Stage 9 — interactive dashboard and metrics | Planned |
 
 ## 8. Attack Scenario Testing Summary

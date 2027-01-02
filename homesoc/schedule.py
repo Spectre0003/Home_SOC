@@ -23,6 +23,7 @@ logger = get_logger(__name__)
 
 SERVICE = "homesoc.service"
 TIMER = "homesoc.timer"
+WEB_SERVICE = "homesoc-web.service"
 
 UNIT_DIRECTORY = Path("/etc/systemd/system")
 
@@ -71,6 +72,35 @@ AccuracySec=10s
 WantedBy=timers.target
 """
 
+_WEB_SERVICE = """\
+# Made by `homesoc schedule install`. Changes are lost when it runs again.
+
+[Unit]
+Description=Home SOC: read-only dashboard
+After=network.target
+
+[Service]
+Type=simple
+User={user}
+WorkingDirectory={home}
+ExecStart={command}
+Restart=on-failure
+RestartSec=5
+Nice=10
+
+# It opens the database mode=ro and writes nothing, so the whole
+# filesystem is read-only to it -- the read-only claim is the OS's, not
+# just the app's (ADR 0011).
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target
+"""
+
 
 class ScheduleError(Exception):
     """The timer could not be changed."""
@@ -90,13 +120,22 @@ def _quoted(value) -> str:
     return f'"{text}"'
 
 
-def units(config) -> Dict[str, str]:
-    """The unit files, by name."""
+def _command(config, subcommand: str) -> str:
+    """The ExecStart line for running *subcommand*."""
 
-    command = [sys.executable, "-m", "homesoc.cli", "--quiet"]
+    parts = [sys.executable, "-m", "homesoc.cli", "--quiet"]
 
     if config.source is not None:
-        command += ["--config", str(config.source.resolve())]
+        parts += ["--config", str(config.source.resolve())]
+
+    parts.append(subcommand)
+
+    # A dollar sign in an argument would otherwise start a variable.
+    return " ".join(_quoted(part).replace("$", "$$") for part in parts)
+
+
+def units(config) -> Dict[str, str]:
+    """The unit files, by name."""
 
     writable: List[Path] = []
 
@@ -110,19 +149,21 @@ def units(config) -> Dict[str, str]:
         if not any(parent == path or parent in path.parents for parent in writable):
             writable.append(path)
 
+    user = _plain(getpass.getuser())
+    home = _plain(config.home)
+
     return {
         SERVICE: _SERVICE.format(
-            user=_plain(getpass.getuser()),
-            home=_plain(config.home),
+            user=user,
+            home=home,
             secrets=_plain(SECRETS.expanduser()),
-            # A dollar sign in an argument would start a variable.
-            command=" ".join(
-                [_quoted(command[0])]
-                + [_quoted(part).replace("$", "$$") for part in [*command[1:], "run"]]
-            ),
+            command=_command(config, "run"),
             writable=" ".join(_quoted(path) for path in writable),
         ),
         TIMER: _TIMER.format(minutes=config.get("schedule.every_minutes")),
+        WEB_SERVICE: _WEB_SERVICE.format(
+            user=user, home=home, command=_command(config, "web")
+        ),
     }
 
 
@@ -169,45 +210,56 @@ def install(config) -> None:
             _sudo("install", "-m", "644", "-o", "root", "-g", "root", path, UNIT_DIRECTORY / name)
 
     _sudo("systemctl", "daemon-reload")
+
+    # Not "enable --now" for the timer: one already running would keep its
+    # old interval. The web service is safe to (re)start immediately.
     _sudo("systemctl", "enable", TIMER)
-
-    # Not "enable --now": a timer that is already running would go on with
-    # its old interval.
-
     _sudo("systemctl", "restart", TIMER)
+    _sudo("systemctl", "enable", WEB_SERVICE)
+    _sudo("systemctl", "restart", WEB_SERVICE)
 
 
 def remove() -> None:
-    """Stop the timer and delete the units."""
+    """Stop and delete the timer, the pipeline service and the web service."""
 
     _check_possible()
 
-    _sudo("systemctl", "disable", "--now", TIMER)
-    _sudo("rm", "-f", UNIT_DIRECTORY / TIMER, UNIT_DIRECTORY / SERVICE)
+    _sudo("systemctl", "disable", "--now", TIMER, WEB_SERVICE)
+    _sudo(
+        "rm", "-f",
+        UNIT_DIRECTORY / TIMER,
+        UNIT_DIRECTORY / SERVICE,
+        UNIT_DIRECTORY / WEB_SERVICE,
+    )
     _sudo("systemctl", "daemon-reload")
 
 
 def status() -> bool:
-    """Show when it runs, and how the last run went. False if it is off."""
+    """Show how the timer and the dashboard are doing. False if both are off."""
 
     if not shutil.which("systemctl"):
         raise ScheduleError("This needs systemd, which was not found")
 
-    on = (
-        subprocess.run(
-            ["systemctl", "is-active", "--quiet", TIMER], check=False
-        ).returncode
-        == 0
-    )
+    def active(unit):
+        return (
+            subprocess.run(
+                ["systemctl", "is-active", "--quiet", unit], check=False
+            ).returncode
+            == 0
+        )
 
-    if on:
+    timer_on = active(TIMER)
+    web_on = active(WEB_SERVICE)
+
+    if timer_on or web_on:
 
         sys.stdout.flush()
 
         for command in (
             ["list-timers", "--no-pager", TIMER],
-            ["status", "--no-pager", "--lines=10", SERVICE],
+            ["status", "--no-pager", "--lines=5", SERVICE],
+            ["status", "--no-pager", "--lines=5", WEB_SERVICE],
         ):
             subprocess.run(["systemctl", *command], check=False)
 
-    return on
+    return timer_on or web_on

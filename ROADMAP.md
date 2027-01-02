@@ -14,7 +14,7 @@ by visibility. Every stage ends with a version bump, a `README.md` update, an
 | 6 | v1.6 | Enrichment, ATT&CK mapping, risk scoring | Complete |
 | 7 | v1.7 | Incident lifecycle + analyst CLI | Complete |
 | 8 | v1.8 | Continuous ingestion + notifications | Complete |
-| 9 | v1.9 | Interactive web dashboard + metrics | |
+| 9 | v1.9 | Interactive web dashboard + metrics | Complete |
 | 10 | v2.0 | Detection validation harness + packaged release | |
 
 ---
@@ -451,6 +451,13 @@ last Tuesday, and which of those alerts were false positives" without touching a
 
 **Docs:** README gains a Dashboard section with screenshots and run instructions;
 architecture.md adds the web layer and its read/write boundary against the datastore.
+
+**As built:**
+- Read-only, not read/write: status changes stay on the CLI, the one home of the state machine. Write-back can come later behind a guarded path.
+- Flask, not FastAPI: synchronous and simple is right for a localhost, read-mostly viewer.
+- Read-only is OS-enforced (SQLite `mode=ro` plus a locked-down systemd unit), not just a convention.
+- Chart.js is vendored, so the offline guarantee holds (ADR 0011).
+- One interface plus an export: `homesoc web` is the dashboard, `homesoc dashboard` still writes the static HTML.
 
 ---
 

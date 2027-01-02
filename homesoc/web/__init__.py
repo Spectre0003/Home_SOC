@@ -22,7 +22,7 @@ from typing import Optional, Tuple
 
 from flask import Flask, abort, g, render_template, request
 
-from homesoc.db import DatabaseNotFound, connect, health, timefmt
+from homesoc.db import DatabaseError, DatabaseNotFound, connect, health, timefmt
 from homesoc.db import alerts as alert_store
 from homesoc.db import events as event_store
 from homesoc.db import incidents as incident_store
@@ -316,6 +316,17 @@ def create_app(config) -> Flask:
                 "message.html",
                 heading="No data yet",
                 text="Run 'homesoc run' at least once, then reload.",
+            ),
+            503,
+        )
+
+    @app.errorhandler(DatabaseError)
+    def _database_busy(_error):
+        return (
+            render_template(
+                "message.html",
+                heading="Database not ready",
+                text="The database could not be read just now. Try again in a moment.",
             ),
             503,
         )

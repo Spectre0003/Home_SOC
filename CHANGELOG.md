@@ -3,6 +3,30 @@
 All notable changes to this project are documented here.
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.9.0] - 2027-01-02
+
+Stage 9 of the v2.0 roadmap: a read-only web dashboard, so the data can be filtered and
+measured, not just listed.
+
+### Added
+- `homesoc web`: a Flask app on `127.0.0.1` with an incident queue (filter and sort), an
+  incident page, a metrics page (mean time to detect and resolve, alerts and incidents
+  over time, rule efficacy, top accounts) and a source-IP view
+- `homesoc schedule install` now also installs `homesoc-web.service`, a hardened,
+  read-only unit for the dashboard
+- `web.host` and `web.port` settings
+- A vendored Chart.js, so the charts render offline
+- ADR 0011 (read-only web dashboard)
+
+### Changed
+- The read-only database connection now opens SQLite in `mode=ro`, so a reader needs no
+  write permission and the web service can run with the filesystem read-only to it
+- Flask is now a dependency
+
+### Security
+- The dashboard cannot write (OS-enforced `mode=ro` plus a read-only service), escapes
+  all log-derived text, binds to localhost, and builds every query from bound parameters
+
 ## [1.8.0] - 2027-01-01
 
 Stage 8 of the v2.0 roadmap: it runs by itself, says when something happens, and
