@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% block title %}Metrics — Home SOC{% endblock %}
+{% block body %}
+
+<h1>Metrics</h1>
+
+<div class="tiles">
+  <div class="tile"><div class="value">{{ total_alerts }}</div><div class="label">Alerts</div></div>
+  <div class="tile"><div class="value">{{ counts.values() | sum }}</div><div class="label">Incidents</div></div>
+  <div class="tile">
+    <div class="value">{{ detect.average_seconds | dur if detect else '—' }}</div>
+    <div class="label">Mean time to detect</div>
+    {% if detect %}<div class="note">median {{ detect.median_seconds | dur }}, over {{ detect.count }}</div>{% endif %}
+  </div>
+  <div class="tile">
+    <div class="value">{{ resolve.average_seconds | dur if resolve else '—' }}</div>
+    <div class="label">Mean time to resolve</div>
+    {% if resolve %}<div class="note">median {{ resolve.median_seconds | dur }}, over {{ resolve.count }}</div>{% endif %}
+  </div>
+</div>
+
+<h3>Alerts per day</h3>
+<div class="chart"><canvas id="alerts-per-day"></canvas></div>
+
+<h3>Incidents per day, by severity</h3>
+<div class="chart"><canvas id="incidents-by-severity"></canvas></div>
+
+<h3>Rule efficacy</h3>
+<p class="note">A confirmed or test incident was a real attack; a false positive was not. Rules whose incidents are still open have nothing judged yet.</p>
+<table>
+  <thead><tr><th>Rule</th><th>Alerts</th><th>Confirmed</th><th>Test</th><th>False positive</th><th>False-positive rate</th></tr></thead>
+  <tbody>
+  {% for rule in efficacy %}
+    <tr>
+      <td>{{ rule.rule_id }}</td>
+      <td>{{ rule.total }}</td>
+      <td>{{ rule.confirmed }}</td>
+      <td>{{ rule.test }}</td>
+      <td>{{ rule.false_positive }}</td>
+      <td>{% if rule.false_positive_rate is not none %}{{ (rule.false_positive_rate * 100) | round | int }}%{% else %}<span class="note">not judged</span>{% endif %}</td>
+    </tr>
+  {% else %}
+    <tr><td colspan="6" class="empty">No alerts yet.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+
+<h3>Most targeted accounts</h3>
+<table>
+  <thead><tr><th>Account</th><th>Alerts</th></tr></thead>
+  <tbody>
+  {% for account, n in accounts %}
+    <tr><td>{{ account }}</td><td>{{ n }}</td></tr>
+  {% else %}
+    <tr><td colspan="2" class="empty">None.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+
+<script id="chart-data" type="application/json">{{ chart_data | tojson }}</script>
+<script src="{{ url_for('static', filename='chart.umd.min.js') }}"></script>
+<script src="{{ url_for('static', filename='metrics.js') }}"></script>
+
+{% endblock %}

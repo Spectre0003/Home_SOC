@@ -11,7 +11,12 @@
 {% set warnings = warnings | default([]) %}
 <header>
   <a class="brand" href="{{ url_for('queue') }}">Home SOC</a>
-  <nav>
+  <nav class="pages">
+    <a href="{{ url_for('queue') }}">Incidents</a>
+    <a href="{{ url_for('metrics_page') }}">Metrics</a>
+    <a href="{{ url_for('sources_page') }}">Sources</a>
+  </nav>
+  <nav class="counts">
     <a href="{{ url_for('queue', status='open') }}">open <b>{{ counts.get('open', 0) }}</b></a>
     <a href="{{ url_for('queue', status='investigating') }}">investigating <b>{{ counts.get('investigating', 0) }}</b></a>
     <a href="{{ url_for('queue', status='closed') }}">closed <b>{{ counts.get('closed', 0) }}</b></a>

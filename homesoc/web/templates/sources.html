@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}Sources — Home SOC{% endblock %}
+{% block body %}
+
+<h1>Source addresses</h1>
+<p class="note">Every address that has raised an alert, riskiest first. Follow one to its incidents.</p>
+
+<table>
+  <thead>
+    <tr><th>Source</th><th>Max risk</th><th>Alerts</th><th>Incidents</th><th>First seen</th><th>Last seen</th></tr>
+  </thead>
+  <tbody>
+  {% for s in sources %}
+    <tr>
+      <td>
+        <a href="{{ url_for('queue', source=s.ip, status=['open', 'investigating', 'closed']) }}">{{ s.ip }}</a>
+        {% set label = s.ip | asset %}{% if label %}<div class="note">{{ label }}</div>{% endif %}
+        {% set reason = s.ip | blocked %}{% if reason %}<div class="blocked">blocklist: {{ reason }}</div>{% endif %}
+      </td>
+      <td class="risk">{{ s.max_risk }}</td>
+      <td>{{ s.alerts }}</td>
+      <td>{{ s.incidents }}</td>
+      <td>{{ s.first | when }}</td>
+      <td>{{ s.last | when }}</td>
+    </tr>
+  {% else %}
+    <tr><td colspan="6" class="empty">No sources recorded.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+
+{% endblock %}

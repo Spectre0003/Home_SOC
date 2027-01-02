@@ -157,6 +157,45 @@ class IncidentPageTests(WebTestCase):
         self.assertNotIn("<script>pwn()</script>", body)
 
 
+class MetricsPageTests(WebTestCase):
+
+    def test_metrics_page(self):
+
+        self.build()
+        code, body = self.page("/metrics")
+
+        self.assertEqual(code, 200)
+        self.assertIn('id="chart-data"', body)
+        self.assertIn("linux-brute-force-source", body)   # rule efficacy table
+        self.assertIn("Mean time to detect", body)
+
+    def test_sources_page(self):
+
+        self.build()
+        code, body = self.page("/sources")
+
+        self.assertEqual(code, 200)
+        # The Linux brute force is attributed to a source address; the
+        # Windows failed-logon alerts group by host/account and carry none,
+        # so only the Linux source is listed here.
+        self.assertIn(LINUX_IP, body)
+
+    def test_nav_links_to_the_pages(self):
+
+        self.build()
+        _, body = self.page("/")
+
+        self.assertIn('href="/metrics"', body)
+        self.assertIn('href="/sources"', body)
+
+    def test_chartjs_is_served_locally(self):
+
+        code, body = self.page("/static/chart.umd.min.js")
+
+        self.assertEqual(code, 200)
+        self.assertIn("Chart.js", body)
+
+
 class SafetyTests(WebTestCase):
 
     def test_the_connection_cannot_write(self):

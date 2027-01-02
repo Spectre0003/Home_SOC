@@ -23,9 +23,11 @@ from typing import Optional, Tuple
 from flask import Flask, abort, g, render_template, request
 
 from homesoc.db import DatabaseNotFound, connect, health, timefmt
+from homesoc.db import alerts as alert_store
 from homesoc.db import events as event_store
 from homesoc.db import incidents as incident_store
 from homesoc.enrich.scoring import explain, factors_of
+from homesoc.report import metrics
 
 # Events shown on one incident page; older ones are summarised as a count.
 TIMELINE = 200
@@ -39,6 +41,14 @@ SEVERITY_CLASS = {
     "CRITICAL": "sev-critical",
     "HIGH": "sev-high",
     "MEDIUM": "sev-medium",
+}
+
+SEVERITY_COLOR = {
+    "CRITICAL": "#f85149",
+    "HIGH": "#db6d28",
+    "MEDIUM": "#58a6ff",
+    "LOW": "#3fb950",
+    "INFO": "#8b949e",
 }
 
 
@@ -194,6 +204,14 @@ def create_app(config) -> Flask:
         found = config.context.asset_for_address(address)
         return found.label if found else ""
 
+    @app.template_filter("dur")
+    def _dur(seconds):
+        return metrics.format_duration(seconds)
+
+    @app.template_filter("blocked")
+    def _blocked(address):
+        return config.context.blocked_reason(address) or ""
+
     # -----------------------------------------
     # Pages
     # -----------------------------------------
@@ -243,6 +261,48 @@ def create_app(config) -> Flask:
             actions=incident_store.actions_of(conn, number),
             history=incident_store.history_of(conn, number),
             **shell(conn),
+        )
+
+    @app.route("/metrics")
+    def metrics_page():
+
+        conn = get_db()
+
+        per_day = metrics.alerts_per_day(conn)
+        days, series = metrics.incidents_per_day_by_severity(conn)
+
+        chart_data = {
+            "alerts": {
+                "labels": [day for day, _ in per_day],
+                "values": [count for _, count in per_day],
+            },
+            "incidents": {
+                "labels": days,
+                "datasets": [
+                    {"label": sev, "data": series[sev], "color": SEVERITY_COLOR[sev]}
+                    for sev in series
+                ],
+            },
+        }
+
+        return render_template(
+            "metrics.html",
+            total_alerts=alert_store.count(conn),
+            detect=metrics.detection_latency(conn),
+            resolve=metrics.resolution_time(conn),
+            accounts=metrics.top_accounts(conn),
+            efficacy=metrics.rule_efficacy(conn),
+            chart_data=chart_data,
+            **shell(conn),
+        )
+
+    @app.route("/sources")
+    def sources_page():
+
+        conn = get_db()
+
+        return render_template(
+            "sources.html", sources=metrics.source_summary(conn), **shell(conn)
         )
 
     # -----------------------------------------
