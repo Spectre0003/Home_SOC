@@ -1,0 +1,7 @@
+name: sudo_failure
+description: A single wrong password given to sudo on the SOC host.
+expect:
+  - rule: linux-sudo-failure
+    severity: MEDIUM
+no_other_alerts: true
+incidents: 1

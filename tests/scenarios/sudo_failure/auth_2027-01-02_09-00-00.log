@@ -1,0 +1,1 @@
+2027-01-02T09:00:00.000000+00:00 soc sudo: pam_unix(sudo:auth): authentication failure; logname=alice uid=1000 euid=0 tty=/dev/pts/0 ruser=alice rhost=  user=root

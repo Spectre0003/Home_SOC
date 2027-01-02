@@ -709,7 +709,8 @@ def cmd_coverage(config, args) -> int:
     from homesoc.enrich import attack
     from homesoc.rules import loader
 
-    covered = attack.coverage(loader.load(config))
+    rules = loader.load(config)
+    covered = attack.coverage(rules)
 
     if args.layer:
 
@@ -720,6 +721,45 @@ def cmd_coverage(config, args) -> int:
         print(f"Layer written to {args.layer}")
         print("Open it at https://mitre-attack.github.io/attack-navigator/")
         print("with Open Existing Layer, Upload from local.")
+
+        return EXIT_OK
+
+    if args.report is not None:
+
+        from datetime import date
+
+        from homesoc import replay
+        from homesoc.report import coverage as coverage_report
+
+        scenarios = Path(getattr(args, "scenarios", None) or "tests/scenarios")
+
+        outcomes = []
+
+        if scenarios.exists():
+
+            for directory in replay.discover(scenarios):
+
+                scenario = replay.load_scenario(directory)
+                result = replay.run(scenario)
+
+                outcomes.append(
+                    coverage_report.ScenarioOutcome(
+                        name=scenario.name,
+                        rules=frozenset(item.rule for item in scenario.expect),
+                        ok=result.ok,
+                    )
+                )
+
+        else:
+            logger.warning("No scenarios at %s; the report will list none", scenarios)
+
+        report = coverage_report.as_markdown(
+            coverage_report.rows(covered, outcomes, rules), date.today().isoformat()
+        )
+
+        Path(args.report).write_text(report, encoding="utf-8")
+
+        print(f"Coverage report written to {args.report}")
 
         return EXIT_OK
 
@@ -1381,6 +1421,16 @@ def build_parser() -> argparse.ArgumentParser:
                 "--layer",
                 metavar="FILE",
                 help="Write a layer file for MITRE's ATT&CK Navigator",
+            )
+            subparser.add_argument(
+                "--report",
+                metavar="FILE",
+                help="Write a Markdown coverage report (rules and scenarios per technique)",
+            )
+            subparser.add_argument(
+                "--scenarios",
+                metavar="DIR",
+                help="Scenario directory for --report (default: tests/scenarios)",
             )
 
         if name == "replay":
