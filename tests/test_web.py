@@ -6,6 +6,7 @@ import sqlite3
 import tempfile
 import unittest
 from contextlib import closing
+from unittest import mock
 
 from test_cli import CommandTestCase
 from test_ingest import PipelineTestCase, failed, win
@@ -13,6 +14,7 @@ from test_ingest import PipelineTestCase, failed, win
 from homesoc import cases
 from homesoc.common.config import DEFAULTS, Config, _deep_merge
 from homesoc.db import connect, open_database, transaction
+from homesoc.db import incidents as incident_store
 from homesoc.report import incidents
 from homesoc.web import create_app
 
@@ -223,6 +225,34 @@ class SafetyTests(WebTestCase):
 
         self.assertEqual(response.status_code, 503)
         self.assertIn("No data yet", response.get_data(as_text=True))
+
+
+class GracefulErrorTests(WebTestCase):
+
+    def test_a_database_error_shows_try_again_not_500(self):
+
+        self.build()
+
+        with mock.patch.object(
+            incident_store, "search", side_effect=sqlite3.OperationalError("locked")
+        ):
+            code, body = self.page("/")
+
+        self.assertEqual(code, 503)
+        self.assertIn("Try again", body)
+
+    def test_an_unexpected_error_is_a_page_not_a_blank_500(self):
+
+        self.build()
+
+        with mock.patch.object(
+            incident_store, "search", side_effect=ValueError("boom")
+        ):
+            code, body = self.page("/")
+
+        self.assertEqual(code, 500)
+        self.assertIn("Something went wrong", body)
+        self.assertNotIn("boom", body)   # the detail stays in the logs
 
 
 class WebCommandTests(CommandTestCase):

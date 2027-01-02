@@ -88,11 +88,13 @@ Restart=on-failure
 RestartSec=5
 Nice=10
 
-# It opens the database mode=ro and writes nothing, so the whole
-# filesystem is read-only to it -- the read-only claim is the OS's, not
-# just the app's (ADR 0011).
+# It opens the database mode=ro, so it cannot change any data. The only
+# writable path is the database directory, which SQLite needs to manage
+# the -wal and -shm files even for a read-only WAL reader; everything else
+# on the filesystem is read-only to it (ADR 0011).
 ProtectSystem=strict
 ProtectHome=read-only
+ReadWritePaths={db_writable}
 PrivateTmp=yes
 NoNewPrivileges=yes
 RestrictAddressFamilies=AF_INET AF_INET6
@@ -162,7 +164,12 @@ def units(config) -> Dict[str, str]:
         ),
         TIMER: _TIMER.format(minutes=config.get("schedule.every_minutes")),
         WEB_SERVICE: _WEB_SERVICE.format(
-            user=user, home=home, command=_command(config, "web")
+            user=user,
+            home=home,
+            command=_command(config, "web"),
+            # SQLite writes -wal/-shm next to the database even for a
+            # read-only WAL reader, so this one directory must be writable.
+            db_writable=_quoted(config.database_path.parent),
         ),
     }
 

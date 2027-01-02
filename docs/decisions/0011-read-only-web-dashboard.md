@@ -16,13 +16,16 @@ to filter and sort.
 Remote-SSH, which forwards a localhost port to the browser, so a local web app is the
 least-friction way to look at the data, and it does not expose anything to the network.
 
-**Read-only, enforced by the OS, not just the app.** The database is opened in SQLite's
-`mode=ro`: the file handle cannot write, so the process needs no write permission at all.
-The systemd unit then runs it with the whole filesystem read-only to it
-(`ProtectSystem=strict`, `ProtectHome=read-only`, no writable paths). A bug or a crafted
-request cannot change the data, because there is nowhere to write and no code that tries.
-It still reads a live WAL database through the shared-memory file the pipeline maintains,
-so it shows current data.
+**Read-only data, enforced by SQLite and the OS.** The database is opened in SQLite's
+`mode=ro`, so the connection cannot change any row, and the app imports no code that
+writes. The systemd unit keeps the whole filesystem read-only to the service
+(`ProtectSystem=strict`, `ProtectHome=read-only`) except the one directory that holds the
+database: SQLite must write the `-wal` and `-shm` coordination files next to the database
+even for a read-only WAL reader, so that directory has to be writable or every query
+fails. The guarantee is therefore "cannot alter the data, and cannot write anywhere
+outside the database directory", not "cannot write at all" — `mode=ro` is what protects
+the data itself. It reads a live WAL database through that shared-memory file, so it shows
+current data.
 
 **Changing an incident stays on the CLI.** The state machine lives in one place
 (`cases.py`). The web layer reads; it does not reimplement the rules. The roadmap had the
@@ -52,6 +55,7 @@ Both are justified by how the data is actually looked at.
 Exposing the dashboard beyond localhost is possible but deliberately not done: it would
 need authentication and a transport story first. The docs say so plainly.
 
-If the pipeline has never run since boot, the database's shared-memory file may not exist
-yet; the dashboard then shows a "not ready" page rather than an error, and works once the
-first run completes.
+A read-only WAL reader must be able to write the `-wal`/`-shm` files; that is why the
+database directory cannot be fully read-only. Any database error at query time renders a
+"try again" page, and any other unexpected error a short error page, so the dashboard
+never answers with a blank 500.

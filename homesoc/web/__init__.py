@@ -17,10 +17,12 @@ by wrapping such text as code.
 
 from __future__ import annotations
 
+import sqlite3
 from datetime import datetime
 from typing import Optional, Tuple
 
 from flask import Flask, abort, g, render_template, request
+from werkzeug.exceptions import HTTPException
 
 from homesoc.db import DatabaseError, DatabaseNotFound, connect, health, timefmt
 from homesoc.db import alerts as alert_store
@@ -321,7 +323,11 @@ def create_app(config) -> Flask:
         )
 
     @app.errorhandler(DatabaseError)
+    @app.errorhandler(sqlite3.Error)
     def _database_busy(_error):
+        # A query-time database problem (a transient WAL lock, say) raises a
+        # raw sqlite3 error rather than our DatabaseError; a read-only
+        # dashboard should answer "try again", never a blank 500.
         return (
             render_template(
                 "message.html",
@@ -329,6 +335,23 @@ def create_app(config) -> Flask:
                 text="The database could not be read just now. Try again in a moment.",
             ),
             503,
+        )
+
+    @app.errorhandler(Exception)
+    def _unexpected(error):
+        # Let normal HTTP responses (404 and the like) keep their handling.
+        if isinstance(error, HTTPException):
+            return error
+        # Last resort: log it (the traceback reaches the journal) and show a
+        # page, so one bad row or an unforeseen case never hard-fails the view.
+        app.logger.exception("Unhandled error serving a page: %s", error)
+        return (
+            render_template(
+                "message.html",
+                heading="Something went wrong",
+                text="That page could not be rendered. The error is in the logs.",
+            ),
+            500,
         )
 
     @app.errorhandler(404)

@@ -219,8 +219,9 @@ homesoc schedule status
   incidents.
 
 **Read-only, and meant for localhost.** The dashboard opens the database in SQLite's
-`mode=ro`, so it cannot write, and its systemd unit runs with the whole filesystem
-read-only to it. Changing an incident is done with `homesoc incident`, not the web UI —
+`mode=ro`, so it cannot change any data, and its systemd unit keeps the filesystem
+read-only to it except the database directory — SQLite must write its `-wal`/`-shm` files
+there even to read a WAL database. Changing an incident is done with `homesoc incident`, not the web UI —
 the page shows you the command. Charts use a vendored copy of Chart.js, so the page needs
 no network. Mean time to detect is a *latency* — from an attack's first event to the
 alert being recorded — so it is shaped by the polling interval; data loaded long after

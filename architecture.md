@@ -365,7 +365,7 @@ Validation covers threshold ranges, severity names, WinRM port range and auth me
                                               reads the same homesoc.db
 ```
 
-- `web/` renders the data and never writes it. The database is opened `mode=ro`, so the OS handle cannot write; the systemd unit then runs the service with the whole filesystem read-only to it (ADR 0011).
+- `web/` renders the data and never writes it. The database is opened `mode=ro`, so no row can change; the systemd unit keeps the filesystem read-only to the service except the database directory, which SQLite needs writable for a WAL reader's `-wal`/`-shm` files (ADR 0011).
 - `report/metrics.py` holds the metrics as pure queries. The web layer is a reader of the same logic the CLI uses; the incident state machine stays only in `cases.py`.
 - Every value is escaped in the template, filter values are bound, and the sort column is whitelisted, because alerts carry attacker-chosen text.
 

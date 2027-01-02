@@ -255,7 +255,9 @@ class ScheduleTests(CommandTestCase):
         self.assertIn("homesoc-web.service", output)
         web = output.split("homesoc-web.service", 1)[1]
         self.assertIn("ProtectHome=read-only", web)
-        self.assertNotIn("ReadWritePaths", web)
+        # The database directory is writable (SQLite needs it for WAL),
+        # and nothing else is.
+        self.assertIn("ReadWritePaths=", web)
 
     @unittest.skipUnless(shutil.which("systemd-analyze"), "needs systemd")
     def test_systemd_accepts_the_units(self):

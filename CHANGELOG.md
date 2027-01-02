@@ -3,6 +3,18 @@
 All notable changes to this project are documented here.
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.9.1] - 2027-01-02
+
+A fix to the v1.9 dashboard service.
+
+### Fixed
+- The dashboard returned 500 under its systemd service. SQLite writes the `-wal`/`-shm`
+  files next to the database even for a read-only WAL reader, but the hardened unit made
+  the whole filesystem read-only. The unit now permits writes to the database directory
+  only; `mode=ro` still keeps the data itself unwritable.
+- The web app renders a "try again" page on a transient database error, and a short error
+  page on any unexpected one, instead of a blank 500.
+
 ## [1.9.0] - 2027-01-02
 
 Stage 9 of the v2.0 roadmap: a read-only web dashboard, so the data can be filtered and
