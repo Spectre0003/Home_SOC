@@ -11,6 +11,7 @@ requires-python = ">=3.9"
 dependencies = [
     "PyYAML>=6.0",
     "pypsrp>=0.8",
+    "Flask>=3.0",
 ]
 
 [project.scripts]
@@ -31,6 +32,7 @@ include = ["homesoc*"]
 [tool.setuptools.package-data]
 "homesoc.db.migrations" = ["*.sql"]
 "homesoc.rules.definitions" = ["*.yml"]
+"homesoc.web" = ["templates/*.html", "static/*"]
 
 [tool.ruff.lint]
 # Errors, unused code, import order and likely bugs. Line length is left

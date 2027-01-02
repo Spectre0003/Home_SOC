@@ -294,6 +294,8 @@ class ConfigTests(CommandTestCase):
             ({"schedule": {"every_minutes": 7}}, "divide an hour"),
             ({"schedule": {"every_minutes": 60}}, "divide an hour"),
             ({"retention": {"automatic": "no"}}, "true or false"),
+            ({"web": {"port": 70000}}, "valid port"),
+            ({"web": {"host": 5}}, "must be text"),
             ({"rules": {"overrides": []}}, "set of rule IDs"),
             ({"paths": {"home": 5}}, "must be a string"),
             ({"paths": {"home": "{logs}"}}, "Circular"),

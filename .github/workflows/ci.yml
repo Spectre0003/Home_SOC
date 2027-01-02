@@ -45,3 +45,6 @@ jobs:
           homesoc rules check
           homesoc db migrate
           homesoc db status
+      - name: The web templates are packaged too
+        run: |
+          python -c "import homesoc.web as w; from homesoc.common.config import Config; r=w.create_app(Config.load()).test_client().get('/'); assert r.status_code in (200, 503), r.status_code; assert b'Home SOC' in r.data"

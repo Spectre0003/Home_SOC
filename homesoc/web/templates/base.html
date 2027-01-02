@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}Home SOC{% endblock %}</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
+</head>
+<body>
+{% set counts = counts | default({}) %}
+{% set warnings = warnings | default([]) %}
+<header>
+  <a class="brand" href="{{ url_for('queue') }}">Home SOC</a>
+  <nav>
+    <a href="{{ url_for('queue', status='open') }}">open <b>{{ counts.get('open', 0) }}</b></a>
+    <a href="{{ url_for('queue', status='investigating') }}">investigating <b>{{ counts.get('investigating', 0) }}</b></a>
+    <a href="{{ url_for('queue', status='closed') }}">closed <b>{{ counts.get('closed', 0) }}</b></a>
+  </nav>
+  <span class="ro" title="This view cannot change anything.">read-only</span>
+</header>
+
+{% for warning in warnings %}
+<p class="warn">{{ warning }}</p>
+{% endfor %}
+
+<main>{% block body %}{% endblock %}</main>
+
+<footer>
+  Read-only lab view. All times UTC. Change an incident with the
+  <code>homesoc incident</code> command.
+</footer>
+</body>
+</html>

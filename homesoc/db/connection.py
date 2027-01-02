@@ -84,6 +84,7 @@ def connect(
     *,
     busy_timeout_ms: int = 5000,
     create: bool = True,
+    read_only: bool = False,
 ) -> sqlite3.Connection:
     """
     Open the database at *path* with Home SOC's standard settings.
@@ -91,6 +92,13 @@ def connect(
     *create* False raises :class:`DatabaseNotFound` for a missing file
     instead of quietly making an empty one -- read-only commands should
     report "no database yet", not leave one behind.
+
+    *read_only* sets ``PRAGMA query_only`` so the connection cannot write,
+    and skips the journal-mode and synchronous pragmas, which are the
+    writer's concern. The file is still opened read/write at the OS level
+    (WAL needs that to coordinate with the writer), so this is SQLite's
+    guarantee, not the filesystem's -- enough to keep the web view honest,
+    not a substitute for running it as a user who lacks write permission.
     """
 
     _check_sqlite_version()
@@ -123,8 +131,13 @@ def connect(
         # for a lock when another process is mid-write.
         conn.execute(f"PRAGMA busy_timeout = {int(busy_timeout_ms)}")
         conn.execute("PRAGMA foreign_keys = ON")
-        conn.execute("PRAGMA journal_mode = WAL")
-        conn.execute("PRAGMA synchronous = NORMAL")
+
+        if read_only:
+            conn.execute("PRAGMA query_only = ON")
+
+        else:
+            conn.execute("PRAGMA journal_mode = WAL")
+            conn.execute("PRAGMA synchronous = NORMAL")
 
     except sqlite3.DatabaseError as error:
         conn.close()

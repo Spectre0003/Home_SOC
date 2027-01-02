@@ -1,0 +1,78 @@
+{% extends "base.html" %}
+{% block title %}{{ inc['id'] | ref }} — Home SOC{% endblock %}
+{% block body %}
+
+<p class="back"><a href="{{ url_for('queue') }}">← all incidents</a></p>
+
+<h1>{{ inc['id'] | ref }} <span class="badge {{ inc['severity'] | sev }}">{{ inc['severity'] }}</span></h1>
+<h2>{{ inc['title'] }}</h2>
+
+<dl class="meta">
+  <dt>Status</dt><dd>{{ inc['status'] }}{% if inc['resolution'] %}, {{ inc['resolution'].replace('_', ' ') }}{% endif %}</dd>
+  <dt>Risk</dt><dd>{{ inc['risk'] }} <span class="note">({{ risk }})</span></dd>
+  <dt>Source</dt><dd>{{ inc['source_ip'] or 'unknown' }}{% set label = inc['source_ip'] | asset %}{% if label %} <span class="note">{{ label }}</span>{% endif %}</dd>
+  <dt>Target</dt><dd>{{ inc['host'] or 'unknown' }}</dd>
+  <dt>Active</dt><dd>{{ inc['started_at'] | when }} → {{ inc['last_activity'] | when }}</dd>
+</dl>
+
+<h3>Alerts</h3>
+<table>
+  <thead><tr><th>Began</th><th>Severity</th><th>Risk</th><th>Rule</th><th>Message</th></tr></thead>
+  <tbody>
+  {% for a in alerts %}
+    <tr>
+      <td>{{ a['window_start'] | when }}</td>
+      <td><span class="badge {{ a['severity'] | sev }}">{{ a['severity'] }}</span></td>
+      <td class="risk">{{ a['risk'] }}</td>
+      <td>{{ a['rule_id'] }}</td>
+      <td>{{ a['message'] }}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+
+<h3>Events</h3>
+{% if total %}
+<table>
+  <thead><tr><th>Time</th><th>Action</th><th>Outcome</th><th>Account</th><th>Source</th></tr></thead>
+  <tbody>
+  {% for e in events %}
+    <tr>
+      <td>{{ e.timestamp | when }}</td>
+      <td>{{ e.event.action }}</td>
+      <td class="{{ 'fail' if e.event.outcome == 'failure' else 'ok' }}">{{ e.event.outcome }}</td>
+      <td>{{ e.user.name or 'unknown' }}</td>
+      <td>{{ e.source.ip or '—' }}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% if total > shown_events %}<p class="note">… and {{ total - shown_events }} more.</p>{% endif %}
+{% else %}
+<p class="note">No events stored any more; retention has deleted them.</p>
+{% endif %}
+
+{% if actions %}
+<h3>Response <span class="note">(simulated)</span></h3>
+<table>
+  <thead><tr><th>Action</th><th>Type</th><th>Target</th><th>When</th></tr></thead>
+  <tbody>
+  {% for r in actions %}
+    <tr><td>{{ r['id'] | aref }}</td><td>{{ r['action_type'] }}</td><td>{{ r['target'] }}</td><td>{{ r['created_at'] | when }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+
+<h3>History</h3>
+<ul class="history">
+{% for h in history %}
+  <li><span class="note">{{ h['at'] | when }}</span> {{ h['actor'] }} — {{ h['action'] }}{% if h['detail'] %}: {{ h['detail'] }}{% endif %}</li>
+{% endfor %}
+</ul>
+
+<p class="cli">To change this incident:
+<code>homesoc incident start {{ inc['id'] | ref }}</code>,
+<code>homesoc incident close {{ inc['id'] | ref }} --as confirmed --note "…"</code></p>
+
+{% endblock %}

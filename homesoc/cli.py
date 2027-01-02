@@ -937,6 +937,43 @@ def _db_prune(config, args) -> int:
     return EXIT_OK
 
 
+def cmd_web(config, args) -> int:
+    """Serve the read-only dashboard over localhost."""
+
+    try:
+        from homesoc.web import create_app
+
+    except ImportError:
+        logger.error("Flask is not installed; run: pip install flask")
+        return EXIT_FAILED
+
+    host = getattr(args, "host", None) or config.get("web.host")
+    port = getattr(args, "port", None) or config.get("web.port")
+
+    app = create_app(config)
+
+    logger.info("Read-only dashboard on http://%s:%d  (Ctrl-C to stop)", host, port)
+
+    if host in ("127.0.0.1", "localhost", "::1"):
+        logger.info(
+            "Over VS Code Remote-SSH the port is forwarded to your browser."
+        )
+    else:
+        logger.warning(
+            "Listening on %s, not just localhost. Read the README on exposing it.",
+            host,
+        )
+
+    try:
+        app.run(host=host, port=port, threaded=True)
+
+    except OSError as error:
+        logger.error("Could not start the web server: %s", error)
+        return EXIT_FAILED
+
+    return EXIT_OK
+
+
 def cmd_schedule(config, args) -> int:
     """Run the pipeline by itself: install, remove or show the timer."""
 
@@ -1069,6 +1106,7 @@ COMMANDS = {
     "mute": (cmd_mute, "Mute known activity for a while"),
     "respond": (cmd_respond, "Generate simulated response actions"),
     "dashboard": (cmd_dashboard, "Regenerate the static HTML dashboard"),
+    "web": (cmd_web, "Serve the read-only dashboard over localhost"),
     "notify": (cmd_notify, "Send a message about new incidents"),
     "rules": (cmd_rules, "List or check the detection rules"),
     "coverage": (cmd_coverage, "Show which ATT&CK techniques are detected"),
@@ -1301,6 +1339,14 @@ def build_parser() -> argparse.ArgumentParser:
                 parents=[common],
                 help="Validate rule files (default: every rule in use)",
             ).add_argument("files", nargs="*", metavar="FILE")
+
+        if name == "web":
+            subparser.add_argument(
+                "--host", metavar="ADDR", help="Address to listen on (default: web.host)"
+            )
+            subparser.add_argument(
+                "--port", type=int, metavar="PORT", help="Port (default: web.port)"
+            )
 
         if name == "schedule":
 

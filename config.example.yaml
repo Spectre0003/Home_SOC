@@ -218,6 +218,19 @@ schedule:
 
 
 # ---------------------------------------------
+# WEB DASHBOARD
+# ---------------------------------------------
+# `homesoc web` serves a read-only view of the data. It listens on
+# localhost only; over VS Code Remote-SSH the port is forwarded to your
+# browser. Read the README before changing the host to anything reachable
+# from the network.
+
+web:
+  host: 127.0.0.1
+  port: 8787
+
+
+# ---------------------------------------------
 # LOGGING
 # ---------------------------------------------
 

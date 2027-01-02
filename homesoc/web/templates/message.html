@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}{{ heading }} — Home SOC{% endblock %}
+{% block body %}
+<div class="message">
+  <h1>{{ heading }}</h1>
+  <p>{{ text }}</p>
+  <p><a href="{{ url_for('queue') }}">← all incidents</a></p>
+</div>
+{% endblock %}

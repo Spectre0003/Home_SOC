@@ -286,6 +286,93 @@ def listed(
     ).fetchall()
 
 
+_SORTS = {
+    "risk": "r.risk",
+    "recent": "r.last_activity",
+    "started": "r.started_at",
+    "severity": SEVERITY_ORDER.format("r"),
+    "alerts": "r.alert_count",
+    "id": "i.id",
+}
+
+
+def _like(text: str) -> str:
+    """Escape LIKE's own wildcards in user input."""
+
+    for ch in ("\\", "%", "_"):
+        text = text.replace(ch, "\\" + ch)
+
+    return text
+
+
+def search(
+    conn: sqlite3.Connection,
+    *,
+    statuses: Sequence[str] = (),
+    severities: Sequence[str] = (),
+    min_risk: int = 0,
+    platform: Optional[str] = None,
+    account: Optional[str] = None,
+    source: Optional[str] = None,
+    since: Optional[str] = None,
+    until: Optional[str] = None,
+    sort: str = "risk",
+    descending: bool = True,
+    limit: int = 500,
+) -> List[sqlite3.Row]:
+    """
+    Incidents matching every filter given, for the web queue.
+
+    *since* and *until* select incidents whose activity overlaps that
+    window. Every value is bound, and the sort column comes from a fixed
+    set with a bare-word direction, so neither can carry SQL.
+    """
+
+    where: List[str] = []
+    values: list = []
+
+    if statuses:
+        where.append(f"i.status IN ({', '.join('?' for _ in statuses)})")
+        values.extend(statuses)
+
+    if severities:
+        where.append(f"r.severity IN ({', '.join('?' for _ in severities)})")
+        values.extend(severities)
+
+    if min_risk:
+        where.append("r.risk >= ?")
+        values.append(min_risk)
+
+    if platform:
+        where.append("r.platform = ?")
+        values.append(platform)
+
+    if account:
+        where.append("r.user_name LIKE ? ESCAPE '\\'")
+        values.append(f"%{_like(account)}%")
+
+    if source:
+        where.append("COALESCE(r.source_ip, r.likely_source) LIKE ? ESCAPE '\\'")
+        values.append(f"%{_like(source)}%")
+
+    if since:
+        where.append("r.last_activity >= ?")
+        values.append(since)
+
+    if until:
+        where.append("r.started_at <= ?")
+        values.append(until)
+
+    clause = ("WHERE " + " AND ".join(where) + " ") if where else ""
+    column = _SORTS.get(sort, _SORTS["risk"])
+    direction = "DESC" if descending else "ASC"
+
+    return conn.execute(
+        _INCIDENTS + clause + f"ORDER BY {column} {direction}, i.id DESC LIMIT ?",
+        (*values, limit),
+    ).fetchall()
+
+
 def active(conn: sqlite3.Connection) -> List[sqlite3.Row]:
     """Every incident that is not closed, by number."""
 

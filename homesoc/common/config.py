@@ -138,6 +138,12 @@ DEFAULTS: dict = {
         # For `homesoc schedule install`.
         "every_minutes": 5,
     },
+    "web": {
+        # `homesoc web`. Localhost only by default: see the README before
+        # changing the host.
+        "host": "127.0.0.1",
+        "port": 8787,
+    },
     "logging": {
         "level": "INFO",
         "to_file": True,
@@ -578,6 +584,16 @@ class Config:
 
         if not isinstance(self.get("retention.automatic"), bool):
             raise ConfigError("retention.automatic must be true or false")
+
+        if not isinstance(self.get("web.host"), str):
+            raise ConfigError("web.host must be text, such as 127.0.0.1")
+
+        web_port = self.get("web.port")
+
+        if not isinstance(web_port, int) or isinstance(web_port, bool) or not (
+            1 <= web_port <= 65535
+        ):
+            raise ConfigError(f"web.port must be a valid port (1-65535), got {web_port!r}")
 
         directory = self.get("rules.directory")
 

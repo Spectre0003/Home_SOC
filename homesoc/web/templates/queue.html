@@ -1,0 +1,85 @@
+{% extends "base.html" %}
+{% block title %}Incidents — Home SOC{% endblock %}
+{% block body %}
+
+<form class="filters" method="get" action="{{ url_for('queue') }}">
+
+  <fieldset>
+    <legend>Status</legend>
+    {% for value in statuses %}
+    <label><input type="checkbox" name="status" value="{{ value }}"
+      {% if value in shown.status %}checked{% endif %}> {{ value }}</label>
+    {% endfor %}
+  </fieldset>
+
+  <fieldset>
+    <legend>Severity</legend>
+    {% for value in severities %}
+    <label><input type="checkbox" name="severity" value="{{ value }}"
+      {% if value in shown.severity %}checked{% endif %}> {{ value }}</label>
+    {% endfor %}
+  </fieldset>
+
+  <div class="row">
+    <label>Platform
+      <select name="platform">
+        <option value="">any</option>
+        <option value="linux" {% if shown.platform == 'linux' %}selected{% endif %}>linux</option>
+        <option value="windows" {% if shown.platform == 'windows' %}selected{% endif %}>windows</option>
+      </select>
+    </label>
+    <label>Min risk <input type="number" name="min_risk" min="0" max="100" value="{{ shown.min_risk }}"></label>
+    <label>Account <input type="text" name="account" value="{{ shown.account }}" placeholder="name"></label>
+    <label>Source <input type="text" name="source" value="{{ shown.source }}" placeholder="address"></label>
+  </div>
+
+  <div class="row">
+    <label>Active from <input type="datetime-local" name="since" value="{{ shown.since }}"></label>
+    <label>to <input type="datetime-local" name="until" value="{{ shown.until }}"></label>
+    <label>Sort
+      <select name="sort">
+        {% for value in sorts %}
+        <option value="{{ value }}" {% if shown.sort == value %}selected{% endif %}>{{ value }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>
+      <select name="dir">
+        <option value="desc" {% if shown.dir == 'desc' %}selected{% endif %}>high → low</option>
+        <option value="asc" {% if shown.dir == 'asc' %}selected{% endif %}>low → high</option>
+      </select>
+    </label>
+    <button type="submit">Filter</button>
+    <a class="clear" href="{{ url_for('queue') }}">Clear</a>
+  </div>
+</form>
+
+<p class="count">{{ incidents | length }} incident(s){% if shown.filtered %}, filtered{% endif %}.</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>Incident</th><th>Risk</th><th>Severity</th><th>Last activity</th>
+      <th>Finding</th><th>Alerts</th><th>Source</th><th>Account</th><th>Status</th>
+    </tr>
+  </thead>
+  <tbody>
+  {% for inc in incidents %}
+    <tr>
+      <td><a href="{{ url_for('incident', number=inc['id']) }}">{{ inc['id'] | ref }}</a></td>
+      <td class="risk">{{ inc['risk'] }}</td>
+      <td><span class="badge {{ inc['severity'] | sev }}">{{ inc['severity'] }}</span></td>
+      <td>{{ inc['last_activity'] | when }}</td>
+      <td>{{ inc['title'] }}<div class="note">{{ risk(inc) }}</div></td>
+      <td>{{ inc['alert_count'] }}</td>
+      <td>{{ inc['source_ip'] or '—' }}{% set label = inc['source_ip'] | asset %}{% if label %}<div class="note">{{ label }}</div>{% endif %}</td>
+      <td>{{ inc['user_name'] or '—' }}</td>
+      <td>{{ inc['status'] }}{% if inc['resolution'] %}, {{ inc['resolution'].replace('_', ' ') }}{% endif %}</td>
+    </tr>
+  {% else %}
+    <tr><td colspan="9" class="empty">No incidents match.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+
+{% endblock %}
