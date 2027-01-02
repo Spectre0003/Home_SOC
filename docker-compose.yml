@@ -1,0 +1,59 @@
+name: homesoc
+
+# Two ways to run it.
+#
+#   docker compose up demo
+#     The five-minute path: builds a populated demo database from the
+#     bundled synthetic corpus and serves the dashboard at
+#     http://localhost:8787 . Needs no config and no lab.
+#
+#   docker compose --profile soc up
+#     The real thing: runs the pipeline on a loop and serves your own data.
+#     Put a config.yaml next to this file with `paths: {home: /data}`, and
+#     mount the logs you want collected (see the soc service).
+
+services:
+  demo:
+    build: .
+    command:
+      - sh
+      - -c
+      - python scripts/demo.py && homesoc -c demo/config.yaml web --host 0.0.0.0 --port 8787
+    ports:
+      - "8787:8787"
+
+  # The pipeline: collect, detect, notify, on a loop. Real deployment only.
+  soc:
+    build: .
+    profiles: ["soc"]
+    command:
+      - sh
+      - -c
+      - while true; do homesoc run; sleep ${HOMESOC_INTERVAL:-300}; done
+    environment:
+      HOMESOC_CONFIG: /data/config.yaml
+      # Optional secrets, passed through from your shell or an .env file.
+      HOMESOC_WINRM_PASSWORD: ${HOMESOC_WINRM_PASSWORD:-}
+      HOMESOC_DISCORD_WEBHOOK: ${HOMESOC_DISCORD_WEBHOOK:-}
+    volumes:
+      - socdata:/data
+      - ./config.yaml:/data/config.yaml:ro
+      # Mount the host log you want collected (set collection.linux.auth_log
+      # to this path in your config.yaml):
+      - /var/log/auth.log:/var/log/auth.log:ro
+
+  # The read-only dashboard over the same data. Real deployment only.
+  dashboard:
+    build: .
+    profiles: ["soc"]
+    command: ["web", "--host", "0.0.0.0"]
+    environment:
+      HOMESOC_CONFIG: /data/config.yaml
+    ports:
+      - "8787:8787"
+    volumes:
+      - socdata:/data
+      - ./config.yaml:/data/config.yaml:ro
+
+volumes:
+  socdata:

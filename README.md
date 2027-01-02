@@ -4,9 +4,29 @@
 
 A small, custom Security Operations Center (SOC) lab built to learn and demonstrate practical security monitoring, log analysis, detection, event correlation, alerting, and incident reporting.
 
+## Quick start
+
+**See it running, no lab needed.** With Docker:
+
+```bash
+docker compose up demo          # then open http://localhost:8787
+```
+
+Or with Python (3.9+) and make:
+
+```bash
+make demo                       # builds a populated demo, opens the dashboard
+```
+
+Either one builds a realistic SOC from a bundled synthetic corpus — several
+incidents across severities, the metrics page, ATT&CK coverage — in a couple of
+minutes. Detection coverage is summarised in [`docs/coverage.md`](docs/coverage.md).
+
+For a real deployment against your own logs, see Installation below.
+
 ## Current Progress
 
-v1.0 completed the core SOC detection and reporting pipeline. v1.1 restructured that pipeline into an installable, configurable Python package. v1.2 replaced regex-scraped log lines with a normalized event schema and real parsers, and replaced the manual Windows collection script with an automated WinRM pull — verified against real Linux and Windows data, including a live diagnosis and fix of a genuine data-corruption bug. v1.3 moved everything the pipeline remembers into a SQLite database, so each finding is recorded once however often the pipeline runs. v1.4 moved the detections out of Python into rule files, so adding a detection means adding a file. v1.5 runs every check automatically on each push, and closed a hole that let an attacker forge log entries through the username they tried. v1.6 gives every alert a risk score, based on what is known about the machine, account and source, and shows how the score came about. v1.7 turns alerts into cases: one for each attack, which can be investigated, closed with a verdict, and reopened. v1.8 makes it run by itself every few minutes, send a message when something happens, and notice when it can no longer see. v1.9 adds a read-only web dashboard, with filtering, metrics and charts.
+v1.0 completed the core SOC detection and reporting pipeline. v1.1 restructured that pipeline into an installable, configurable Python package. v1.2 replaced regex-scraped log lines with a normalized event schema and real parsers, and replaced the manual Windows collection script with an automated WinRM pull — verified against real Linux and Windows data, including a live diagnosis and fix of a genuine data-corruption bug. v1.3 moved everything the pipeline remembers into a SQLite database, so each finding is recorded once however often the pipeline runs. v1.4 moved the detections out of Python into rule files, so adding a detection means adding a file. v1.5 runs every check automatically on each push, and closed a hole that let an attacker forge log entries through the username they tried. v1.6 gives every alert a risk score, based on what is known about the machine, account and source, and shows how the score came about. v1.7 turns alerts into cases: one for each attack, which can be investigated, closed with a verdict, and reopened. v1.8 makes it run by itself every few minutes, send a message when something happens, and notice when it can no longer see. v1.9 adds a read-only web dashboard, with filtering, metrics and charts. v2.0 makes detection provable — every rule has a replay scenario that runs in CI — and runnable by anyone, with a one-command Docker demo and a generated coverage report.
 
 - Linux log collection
 - Linux authentication and sudo analysis
@@ -28,9 +48,10 @@ v1.0 completed the core SOC detection and reporting pipeline. v1.1 restructured 
 - Risk scores with reasons, and an ATT&CK coverage map (v1.6)
 - Incidents as cases, with verdicts, a permanent history and muting (v1.7)
 - Unattended operation, Discord notifications and health checks (v1.8)
-- **Read-only web dashboard, with metrics and charts (v1.9)**
+- Read-only web dashboard, with metrics and charts (v1.9)
+- **Detection validation harness, coverage report, Docker demo (v2.0)**
 
-**Current stage:** v1.9 complete. See `ROADMAP.md` for the ten-stage plan through v2.0.
+**Current stage:** v2.0 — the ten-stage roadmap is complete. See `ROADMAP.md`.
 
 ## Installation
 
@@ -294,6 +315,7 @@ homesoc/
 |   +-- ingest.py                # collected files -> database (v1.3)
 |   +-- cases.py                 # working on an incident (v1.7)
 |   +-- retention.py             # deletes old events and log files (v1.3)
+|   +-- replay.py                # replay scenarios against the rules (v2.0)
 |   +-- schedule.py              # the systemd timer (v1.8)
 |   |
 |   +-- common/                  # shared across every stage
@@ -346,6 +368,7 @@ homesoc/
 |   |   +-- incidents.py
 |   |   +-- dashboard.py
 |   |   +-- metrics.py            # operational metrics (v1.9)
+|   |   +-- coverage.py           # the coverage report (v2.0)
 |   |
 |   +-- respond/
 |   |   +-- actions.py
@@ -360,13 +383,20 @@ homesoc/
 |
 +-- tests/                       # unit and end-to-end tests
 |   +-- fixtures/                # log samples and the expected result
+|   +-- scenarios/               # replay scenarios, one per technique (v2.0)
 +-- scripts/
 |   +-- check.sh                 # every check CI runs
 |   +-- run_soc.sh               # wrapper around `homesoc run`
+|   +-- demo.py                  # builds the demo database (v2.0)
 +-- .github/workflows/ci.yml
 +-- docs/decisions/              # architecture decision records
 +-- config.example.yaml
 +-- pyproject.toml
++-- Dockerfile                   # (v2.0)
++-- docker-compose.yml           # demo and real-deployment services (v2.0)
++-- Makefile                     # make help lists the tasks (v2.0)
++-- demo/corpus/                 # synthetic logs for `make demo` (v2.0)
++-- docs/coverage.md             # generated detection-coverage report (v2.0)
 +-- ROADMAP.md
 +-- CHANGELOG.md
 |
@@ -726,6 +756,32 @@ Makes the systemd units from the configuration, and installs or removes them.
 ### `scripts/run_soc.sh`
 Thin wrapper around `homesoc run`, kept so existing habits and documented commands keep working. Arguments are passed through.
 
+## Detection validation
+
+Every rule is backed by a *scenario*: a captured log corpus plus an `expected.yaml`
+saying which rules must fire (and which must not). `homesoc replay` ingests a scenario
+into a throwaway database, runs detection, and checks the result — so a rule that stops
+firing turns CI red.
+
+```bash
+homesoc replay tests/scenarios          # run them all
+```
+
+The scenarios in `tests/scenarios/` cover each technique the rules claim, including a
+true-negative (`normal_activity`) that proves ordinary traffic raises nothing. The
+coverage report ties it together:
+
+```bash
+homesoc coverage --report docs/coverage.md
+```
+
+[`docs/coverage.md`](docs/coverage.md) then shows, per ATT&CK technique, the rules, the
+scenario that exercises it, and whether it passes. It is generated, so it cannot drift
+from the rules; it is committed on each release so the progression is visible in git.
+
+Live validation against the lab — driving the same techniques with Atomic Red Team and
+recording detection latency — is the one part that needs the lab and is run by hand.
+
 ## Running the SOC
 
 ```bash
@@ -747,6 +803,8 @@ homesoc respond
 homesoc dashboard
 homesoc health                  # is everything being collected?
 homesoc notify                  # send what is pending
+homesoc replay tests/scenarios  # check the detections still fire
+homesoc coverage --report docs/coverage.md
 ```
 
 Useful flags:
@@ -891,17 +949,30 @@ A new detection needs a test that it fires, and a test that it stays quiet just 
 
 ## Known Limitations / Future Work
 
-This is a learning/portfolio SOC, not a production system. Known gaps, by design or by scope. `ROADMAP.md` tracks each with a defect ID and the stage that addresses it.
+This is a learning and portfolio SOC, not a production system. What it deliberately does
+not do, as of v2.0:
 
-- **An attacker who changes address becomes a new incident.** Alerts are grouped by source.
-- **There is one user.** The history records who was logged in, but there are no roles, and incidents cannot be assigned.
-- **Response actions are simulated, log-only.** Nothing is wired to a firewall or other enforcement point — a deliberate boundary, not an oversight.
-- **Nobody notices if the SOC server itself is down.** It can't report its own absence; that takes something outside of it.
-- **Attacks are reported with a delay** of up to five minutes, plus the run itself (ADR 0010).
-- **The log samples are handwritten.** They follow the real formats, but a real log could still hold something they do not.
-- **Detection is rule-based, not behavioral or ML-driven.** Rules like "5 failed logins" are simple by design — intentional for a learning project, but worth stating plainly.
-- **Password spraying from many addresses goes unseen as such.** The spraying rules look at one source address at a time.
-- **Some Windows failed logons have no source address,** so the Windows spraying rule cannot count them.
+- **Response actions are simulated.** Each rule records what it would do (`block_ip`,
+  `ticket`); nothing touches a firewall or a ticketing system. A deliberate boundary.
+- **Detection is rule-based, not behavioural or ML-driven.** Thresholds like "5 failed
+  logins" are simple by design — and now each is pinned by a replay scenario.
+- **The web dashboard has no authentication.** It is read-only and bound to localhost for
+  that reason; exposing it to a network would need auth and TLS first.
+- **One analyst, no roles.** The incident history records who acted, but incidents cannot
+  be assigned and there are no accounts.
+- **Detection latency depends on the interval.** An attack is reported within one polling
+  cycle (five minutes by default) plus the run; it is not real-time.
+- **The SOC server cannot report its own death.** If the whole box is down, nothing sends
+  the alert — that needs a watcher outside it.
+- **Spraying from many source addresses** is not caught as one campaign; the spray rules
+  look at a single source at a time. Some Windows failed logons carry no source address.
+- **The Docker `soc` profile needs your config and log mounts.** The `demo` service works
+  out of the box; running it for real is a documented, deliberate step.
+
+Resolved across the roadmap (see `ROADMAP.md` for the full defect ledger): duplicate
+counting, re-firing alerts and incidents, log-forgery via the username field, repeated
+messages, quadratic correlation, one-attack-many-incidents, silent collection failure,
+and a dashboard that could hard-fail.
 
 ## Goal
 

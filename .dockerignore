@@ -1,0 +1,15 @@
+.git
+.venv
+venv
+__pycache__
+*.pyc
+.ruff_cache
+.coverage
+*.db
+*.db-wal
+*.db-shm
+backups
+demo/run
+demo/config.yaml
+config.yaml
+*.tar.gz

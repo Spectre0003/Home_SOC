@@ -27,6 +27,11 @@ _CONFIG = """\
 paths:
   home: {run}
 
+# Its own port, so the demo never fights a dashboard already on 8787.
+web:
+  host: 127.0.0.1
+  port: 8788
+
 enrichment:
   assets:
     soc:
@@ -77,7 +82,7 @@ def main() -> int:
 
     print()
     print(f"Demo ready: {result.total} incident(s) in {config.database_path}")
-    print(f"  Dashboard (live):   homesoc -c {CONFIG} web")
+    print(f"  Dashboard (live):   homesoc -c {CONFIG} web   (http://127.0.0.1:8788)")
     print(f"  Dashboard (file):   {config.dashboard_file}")
     print(f"  Incidents (CLI):    homesoc -c {CONFIG} incident list")
 

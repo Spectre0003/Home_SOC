@@ -42,7 +42,7 @@ coverage-report: install ## Regenerate docs/coverage.md
 demo: install ## Build a populated demo and open the dashboard
 	$(PY) scripts/demo.py
 	@echo
-	@echo "Starting the dashboard on http://127.0.0.1:8787  (Ctrl-C to stop)"
+	@echo "Starting the demo dashboard on http://127.0.0.1:8788  (Ctrl-C to stop)"
 	$(HOMESOC) -c demo/config.yaml web
 
 web: install ## Serve the dashboard for your own data

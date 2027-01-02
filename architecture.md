@@ -4,9 +4,9 @@
 
 The Home SOC has completed its full pipeline — collection, analysis, detection, correlation, alerting, incident reporting, automated response, dashboard, and end-to-end attack scenario testing against both Linux and Windows targets.
 
-v1.1 restructured that pipeline into an installable Python package with external configuration, shared libraries, structured logging, and a single CLI. v1.2 replaced regex-scraped log lines with a normalized event schema and real parsers for both platforms, and replaced the manual, push-based Windows collector with an automated WinRM pull. Both were verified against real Linux and Windows data — the Windows side required a live diagnosis and fix of a genuine output-corruption bug, documented in ADR 0003. v1.3 replaced the flat files that held alerts, incidents, actions and state with a SQLite database. v1.4 replaced the hardcoded detectors with a rule engine and a set of YAML rules. v1.5 added continuous integration and a structural log parser. v1.6 added context and risk scores to alerts. v1.7 made incidents into cases, one for each attack. v1.8 runs the pipeline on a timer, sends notifications, and watches its own health. v1.9 adds a read-only web dashboard.
+v1.1 restructured that pipeline into an installable Python package with external configuration, shared libraries, structured logging, and a single CLI. v1.2 replaced regex-scraped log lines with a normalized event schema and real parsers for both platforms, and replaced the manual, push-based Windows collector with an automated WinRM pull. Both were verified against real Linux and Windows data — the Windows side required a live diagnosis and fix of a genuine output-corruption bug, documented in ADR 0003. v1.3 replaced the flat files that held alerts, incidents, actions and state with a SQLite database. v1.4 replaced the hardcoded detectors with a rule engine and a set of YAML rules. v1.5 added continuous integration and a structural log parser. v1.6 added context and risk scores to alerts. v1.7 made incidents into cases, one for each attack. v1.8 runs the pipeline on a timer, sends notifications, and watches its own health. v1.9 adds a read-only web dashboard. v2.0 adds a replay harness that makes every detection a regression test, a generated coverage report, and Docker packaging with a one-command demo.
 
-**Current phase:** v1.9 complete. Stage 10 (detection validation harness and v2.0 release) is next. See `ROADMAP.md`.
+**Current phase:** v2.0 complete. The ten-stage roadmap is finished. See `ROADMAP.md`.
 
 ## 2. Architecture
 
@@ -379,6 +379,20 @@ Validation covers threshold ranges, severity names, WinRM port range and auth me
 - `schedule.py` makes the units from the configuration. Only the project's folders are writable for the service (ADR 0010).
 - A lock in `common/lock.py` keeps two runs from overlapping.
 - A stage that breaks does not stop the later ones, so the last one can still send a message.
+- An unreachable source no longer fails the run: it is reported through health, so the service does not go red whenever an endpoint is off.
+
+### Validation (v2.0)
+```text
+ tests/scenarios/<name>/          replay: ephemeral DB
+   *.log  +  expected.yaml   -->  ingest -> detect -> check  -->  pass / fail (CI)
+                                         |
+                                         v
+                              coverage.md: technique -> rules -> scenario
+```
+
+- `replay.py` ingests a scenario's corpus into a throwaway database and checks the alerts and incidents against its `expected.yaml`. Each scenario is a CI regression test; a true-negative scenario proves benign traffic stays quiet.
+- `report/coverage.py` joins the ATT&CK coverage with the scenario outcomes into `docs/coverage.md`, generated so it cannot drift.
+- `scripts/demo.py` builds a populated database from a synthetic corpus, for `make demo` and the Docker `demo` service.
 - `homesoc run` executes the stages in sequence. `scripts/run_soc.sh` is a wrapper that passes its arguments through.
 
 ## 6. Current Detection Coverage
@@ -437,7 +451,8 @@ Validation covers threshold ranges, severity names, WinRM port range and auth me
 | Stage 6 — enrichment and risk scoring (v1.6) | Complete |
 | Stage 7 — incident lifecycle (v1.7) | Complete |
 | Stage 8 — continuous ingestion and notifications (v1.8) | Complete |
-| **Stage 9 — interactive dashboard and metrics (v1.9)** | **Complete** |
+| Stage 9 — interactive dashboard and metrics (v1.9) | Complete |
+| **Stage 10 — detection validation harness and v2.0 release (v2.0)** | **Complete** |
 | Stage 9 — interactive dashboard and metrics | Planned |
 
 ## 8. Attack Scenario Testing Summary

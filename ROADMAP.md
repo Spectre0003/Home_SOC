@@ -15,7 +15,7 @@ by visibility. Every stage ends with a version bump, a `README.md` update, an
 | 7 | v1.7 | Incident lifecycle + analyst CLI | Complete |
 | 8 | v1.8 | Continuous ingestion + notifications | Complete |
 | 9 | v1.9 | Interactive web dashboard + metrics | Complete |
-| 10 | v2.0 | Detection validation harness + packaged release | |
+| 10 | v2.0 | Detection validation harness + packaged release | Complete |
 
 ---
 
@@ -491,6 +491,16 @@ realistic data in under ten minutes, and CI fails if any detection scenario stop
 
 **Docs:** README restructured around the v2.0 feature set with a Quick Start at the top
 and the coverage report linked; architecture.md becomes the full v2.0 system document.
+
+---
+
+**As built:**
+- Replay harness over `tests/scenarios/` with a declarative `expected.yaml`; each scenario is a CI regression test, including a true-negative.
+- Coverage report generated to `docs/coverage.md`, tying each technique to its rules and a passing scenario.
+- Demo mode (`make demo`, `docker compose up demo`) from a synthetic corpus — the five-minute path for anyone without the lab.
+- Docker packaging: a `demo` service that works out of the box and a documented `soc` profile for a real deployment.
+- Live Atomic Red Team validation is documented as a manual, lab-bound step rather than automated, since it needs the lab.
+- Bonus fix: an unreachable source no longer fails the run (it is reported through health), so the service is not permanently red when an endpoint is off.
 
 ---
 

@@ -3,6 +3,30 @@
 All notable changes to this project are documented here.
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2.0.0] - 2027-01-02
+
+Stage 10, and the end of the roadmap. Detection is now provable and the whole thing is
+runnable by anyone.
+
+### Added
+- `homesoc replay`: replay a captured log corpus against the rules and check the result.
+  Six scenarios ship in `tests/scenarios/`, one per technique plus a true-negative, each
+  a CI regression test.
+- `homesoc coverage --report`: a generated Markdown coverage report (`docs/coverage.md`),
+  technique by technique, with the rules and the scenario that exercises each.
+- Demo mode: `scripts/demo.py` and a bundled synthetic corpus build a populated dashboard
+  with no lab. `make demo` and `docker compose up demo` are the one-command paths.
+- A `Dockerfile` and `docker-compose.yml` (a `demo` service and a real-deployment `soc`
+  profile), and a `Makefile` of common tasks.
+
+### Changed
+- An unreachable collection source no longer fails the pipeline run; it is reported
+  through the health and notification path instead, so the service stops going red when
+  the Windows endpoint is off.
+
+### Fixed
+- The demo dashboard uses its own port (8788) so it never clashes with a running service.
+
 ## [1.9.1] - 2027-01-02
 
 A fix to the v1.9 dashboard service.
