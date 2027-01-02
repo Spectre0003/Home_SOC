@@ -4,9 +4,9 @@
 
 The Home SOC has completed its full pipeline — collection, analysis, detection, correlation, alerting, incident reporting, automated response, dashboard, and end-to-end attack scenario testing against both Linux and Windows targets.
 
-v1.1 restructured that pipeline into an installable Python package with external configuration, shared libraries, structured logging, and a single CLI. v1.2 replaced regex-scraped log lines with a normalized event schema and real parsers for both platforms, and replaced the manual, push-based Windows collector with an automated WinRM pull. Both were verified against real Linux and Windows data — the Windows side required a live diagnosis and fix of a genuine output-corruption bug, documented in ADR 0003. v1.3 replaced the flat files that held alerts, incidents, actions and state with a SQLite database. v1.4 replaced the hardcoded detectors with a rule engine and a set of YAML rules. v1.5 added continuous integration and a structural log parser. v1.6 added context and risk scores to alerts. v1.7 made incidents into cases, one for each attack.
+v1.1 restructured that pipeline into an installable Python package with external configuration, shared libraries, structured logging, and a single CLI. v1.2 replaced regex-scraped log lines with a normalized event schema and real parsers for both platforms, and replaced the manual, push-based Windows collector with an automated WinRM pull. Both were verified against real Linux and Windows data — the Windows side required a live diagnosis and fix of a genuine output-corruption bug, documented in ADR 0003. v1.3 replaced the flat files that held alerts, incidents, actions and state with a SQLite database. v1.4 replaced the hardcoded detectors with a rule engine and a set of YAML rules. v1.5 added continuous integration and a structural log parser. v1.6 added context and risk scores to alerts. v1.7 made incidents into cases, one for each attack. v1.8 runs the pipeline on a timer, sends notifications, and watches its own health.
 
-**Current phase:** v1.7 complete. Stage 8 (continuous ingestion and notifications) is next. See `ROADMAP.md`.
+**Current phase:** v1.8 complete. Stage 9 (interactive dashboard and metrics) is next. See `ROADMAP.md`.
 
 ## 2. Architecture
 
@@ -48,11 +48,11 @@ Windows Endpoint                Linux (SOC server)
       +---------------+---------------+
                       |
           +-----------+-----------+
-          |                       |
-          v                       v
-   homesoc alerts,          dashboard.html
-   homesoc summary                |
-          |                       |
+          |           |           |
+          v           v           v
+       homesoc    dashboard    Discord
+       commands     .html      (optional)
+          |           |           |
           +-----------+-----------+
                       |
                       v
@@ -87,7 +87,9 @@ collect   ingest    detect          report     respond   retention
 
 Stages pass data to each other through the database and never call each other, with one exception: the rule engine runs ingest first, so that analysis always sees everything collected. A rule's title and technique are copied onto its alerts, so reports never need the rule files.
 
-SQL appears only in `homesoc.db`, `ingest.py` and `retention.py`.
+`notify` is the only part that sends anything out of the network.
+
+SQL appears only in `homesoc.db`, `ingest.py`, `retention.py` and `collect/linux.py`.
 
 ### 2.3 Datastore
 
@@ -103,6 +105,9 @@ SQL appears only in `homesoc.db`, `ingest.py` and `retention.py`.
 | `response_actions` | A simulated response | Incident and action type |
 | `collected_files` | A log file already ingested | File name |
 | `collector_state` | A collector's position, or the retention horizon | Collector and source |
+| `log_positions` | How far a log file on this server was read | Path |
+| `collector_health` | Whether a source, or detection, is working | Collector and source |
+| `notifications` | A delivered message about an incident | Its number |
 | `schema_migrations` | An applied migration | Version |
 
 **What stays on disk as files:** collected logs, until retention deletes them; the run log; and the generated dashboard. Collection writes a file before anything touches the database, so a failure during ingest loses nothing: the file stays pending and is read on the next run.
@@ -121,12 +126,14 @@ homesoc/
 |   +-- ingest.py                # collected files -> database (v1.3)
 |   +-- cases.py                 # working on an incident (v1.7)
 |   +-- retention.py             # deletes old events and log files (v1.3)
+|   +-- schedule.py              # the systemd timer (v1.8)
 |   |
 |   +-- common/                  # shared across every stage
 |   |   +-- config.py            # configuration loading and validation
 |   |   +-- severity.py          # severity levels
 |   |   +-- patterns.py          # Linux log regexes and field extraction
 |   |   +-- log.py               # logging setup
+|   |   +-- lock.py              # one run at a time
 |   |
 |   +-- db/                      # the SQLite datastore (v1.3)
 |   |   +-- connection.py        # opening the database, transactions
@@ -136,6 +143,8 @@ homesoc/
 |   |   +-- alerts.py            # alerts
 |   |   +-- incidents.py         # incidents, their history, response actions
 |   |   +-- mutes.py             # muted activity
+|   |   +-- health.py            # whether each source is being collected
+|   |   +-- notifications.py     # what someone was told about
 |   |   +-- state.py             # collector watermarks, retention horizon
 |   |   +-- stats.py             # `homesoc db stats`
 |   |   +-- timefmt.py           # the one timestamp format
@@ -146,6 +155,8 @@ homesoc/
 |   |   +-- windows.py
 |   |
 |   +-- collect/
+|   |   +-- runner.py            # every source, and how it went
+|   |   +-- files.py             # reading on in a log, also once rotated
 |   |   +-- linux.py
 |   |   +-- windows.py           # WinRM pull over pypsrp, incremental
 |   |
@@ -168,7 +179,10 @@ homesoc/
 |   |   +-- dashboard.py
 |   |
 |   +-- respond/
-|       +-- actions.py
+|   |   +-- actions.py
+|   |
+|   +-- notify/                  # messages to Discord (v1.8)
+|       +-- discord.py
 |
 +-- tests/                       # unit and end-to-end tests
 |   +-- fixtures/                # log samples and the expected result
@@ -187,7 +201,6 @@ homesoc/
 +-- dashboard.html               # generated
 +-- logs/                        # generated
     +-- auth_*.log
-    +-- journal_*.log
     +-- windows_*.log
     +-- homesoc.log              # run log, rotated
 ```
@@ -227,13 +240,14 @@ Validation covers threshold ranges, severity names, WinRM port range and auth me
 ## 5. Pipeline
 
 ### Collection
-- `collect/linux.py` collects Linux authentication logs and system journal data. A failed copy or a non-zero `journalctl` exit is reported and the stage returns failure, rather than reporting success over an empty file.
-- `collect/windows.py` pulls Security events from the Windows endpoint over WinRM (`pypsrp`), SOC-initiated (ADR 0002). A watermark in `collector_state`, one row per host, makes each pull incremental; a Security log clear or replacement is detected by comparing the log's current head record against the stored watermark and recovered from automatically. Events are joined with an XML-illegal delimiter (`0x1E`) and reconstructed from the raw response rather than trusting newlines in transit — PowerShell's own output formatter word-wraps long strings before either transport library involved ever sees them, confirmed live against the real endpoint (ADR 0003).
+- `collect/runner.py` goes through every source. A collector returns no files if nothing was new, and raises an error if it could not find out. The result goes into `collector_health`.
+- `collect/linux.py` keeps what was added to `auth.log` since the position in `log_positions`. A rotated log is recognised by a hash of its first bytes and read to its end. A log without a new line for a day counts as failing.
+- `collect/windows.py` pulls Security events from the Windows endpoint over WinRM (`pypsrp`), SOC-initiated (ADR 0002). A watermark in `collector_state`, one row per host, makes each pull incremental; a Security log clear or replacement is detected by comparing the log's current head record against the stored watermark and recovered from automatically. Events are joined with an XML-illegal delimiter (`0x1E`) and reconstructed from the raw response rather than trusting newlines in transit — PowerShell's own output formatter word-wraps long strings before either transport library involved ever sees them, confirmed live against the real endpoint (ADR 0003). Errors are returned as text too, because `pypsrp` only sees those that end the script (D17).
 
 ### Ingest
 - `ingest.py` finds collected files not yet in `collected_files`, parses them, and stores the events. Files are matched by this pipeline's exact naming.
-- Overlapping copies of `auth.log` are harmless: an event already stored is ignored, because its hash is its identity (D1).
-- An incomplete last line is left for the next copy, and events older than the retention horizon are not loaded.
+- Reading the same lines twice is harmless: an event already stored is ignored, because its hash is its identity (D1).
+- An incomplete last line is left for the next collection, and events older than the retention horizon are not loaded.
 
 ### Parsing
 - `parse/event.py` defines the normalized `Event` schema (ECS-style grouping) every parser produces, the database stores, and every detector consumes.
@@ -313,10 +327,39 @@ Validation covers threshold ranges, severity names, WinRM port range and auth me
 - Regenerated on every run from the same queries the summary uses, so their totals agree.
 
 ### Retention
-- `retention.py` deletes events and collected files past their configured age, only through `homesoc db prune`.
+- `retention.py` deletes events and collected files past their configured age, once a day or through `homesoc db prune`.
 - The cutoff is stored, and ingest honours it, so a log that still contains old lines cannot bring them back.
 
+### Notifications and health
+```text
+ incidents: new, reopened,                   collector_health:
+ or more severe, and risk                    a source or detection failing
+ at least notify.min_risk                    for 30 minutes, or working again
+            |                                          |
+            +--------------------+---------------------+
+                                 |
+                                 v
+                        one message per run
+                                 |
+                                 v
+                     Discord ---> recorded as sent
+                                  only if delivered
+```
+
+- `db/notifications.py` and `db/health.py` decide what is pending; `notify/discord.py` words and sends it (ADR 0009).
+- Text from logs is shown as code and mentions are off. The webhook address is a secret: it is never logged, only Discord's hosts are accepted, and redirects are not followed.
+- Health is also shown by `homesoc health` and on the dashboard.
+
 ### Orchestration
+```text
+ homesoc.timer  ---every 5 minutes--->  homesoc.service  --->  homesoc run
+                                        one run, as an
+                                        ordinary user
+```
+
+- `schedule.py` makes the units from the configuration. Only the project's folders are writable for the service (ADR 0010).
+- A lock in `common/lock.py` keeps two runs from overlapping.
+- A stage that breaks does not stop the later ones, so the last one can still send a message.
 - `homesoc run` executes the stages in sequence. `scripts/run_soc.sh` is a wrapper that passes its arguments through.
 
 ## 6. Current Detection Coverage
@@ -373,8 +416,9 @@ Validation covers threshold ranges, severity names, WinRM port range and auth me
 | Stage 4 — YAML rule engine (v1.4) | Complete |
 | Stage 5 — test suite and CI (v1.5) | Complete |
 | Stage 6 — enrichment and risk scoring (v1.6) | Complete |
-| **Stage 7 — incident lifecycle (v1.7)** | **Complete** |
-| Stage 8 — continuous ingestion and notifications | Planned |
+| Stage 7 — incident lifecycle (v1.7) | Complete |
+| **Stage 8 — continuous ingestion and notifications (v1.8)** | **Complete** |
+| Stage 9 — interactive dashboard and metrics | Planned |
 
 ## 8. Attack Scenario Testing Summary
 
@@ -397,6 +441,8 @@ Resolved in v1.3: D3 (repeated alerts, via one stored alert per finding), D4 (re
 Resolved in v1.5: D15 (forged log entries through the account name, via structural parsing), D16 (repeated messages counted once, via one event per repeat).
 
 Resolved in v1.7: D14 (one attack as several incidents, via grouping by source).
+
+Resolved in v1.8: D17 (lost access to the Windows log looked like a quiet one, via errors returned by the script itself).
 
 ## 10. Test Samples
 

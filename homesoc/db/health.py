@@ -1,5 +1,5 @@
 """
-Whether each source of logs is being collected.
+Whether each source of logs is being collected, and detection works.
 
 As in :mod:`homesoc.db.events`, nothing here commits; the caller owns
 the transaction.
@@ -19,6 +19,11 @@ class Source(NamedTuple):
 
     collector: str   # also the platform of its events
     name: str
+
+
+# Not a source of logs, but it can fail without anyone noticing just the
+# same: one invalid rule stops all of them.
+DETECTION = Source("detection", "detection")
 
 
 def record_success(

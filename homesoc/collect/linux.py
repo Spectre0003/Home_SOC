@@ -1,151 +1,97 @@
 """
 Linux log collection.
 
-Port of ``collect_linux_logs.sh``. Behaviour is unchanged: the auth log
-is copied to a timestamped file and the journal is dumped alongside it.
+Each run reads what was added to the authentication log since the last
+one, and keeps it in a file of its own. The position is stored in the
+database, so it survives a reboot, and a log that logrotate has replaced
+is first read to its end.
 
-Two things the shell version did not do, both of which cost a run's
-worth of confusion when they happen:
-
-  * ``cp`` failing on a permission error printed to stderr and the
-    script carried on to report "Collection complete". Here a failed
-    copy is an error and the caller is told the collection produced
-    nothing.
-  * ``journalctl`` not being present, or exiting non-zero, was invisible
-    because its output was redirected into the target file regardless,
-    leaving a zero-byte log that looked like a successful collection of
-    an empty journal.
-
-The *entire* auth log is copied on every run, so consecutive copies
-overlap. That is harmless: ingest stores each distinct line once.
+Up to v1.7 the whole log was copied every time. That is harmless a few
+times a day, and fills the disk every five minutes.
 """
 
 from __future__ import annotations
 
-import shutil
-import subprocess
+import sqlite3
 import time
-from datetime import datetime
+from contextlib import closing
 from pathlib import Path
 from typing import List, Optional
 
-from homesoc.collect import CollectionError
+from homesoc.collect import CollectionError, files
 from homesoc.common.log import get_logger
+from homesoc.db import open_database, timefmt
 
 logger = get_logger(__name__)
 
 
-JOURNAL_TIMEOUT_SECONDS = 120
+def _get_position(conn: sqlite3.Connection, log: Path) -> Optional[files.Position]:
+
+    row = conn.execute(
+        "SELECT read_to, head FROM log_positions WHERE path = ?", (str(log),)
+    ).fetchone()
+
+    return files.Position(*row) if row else None
 
 
-def timestamp_suffix(now: Optional[datetime] = None) -> str:
-    """Filename suffix matching the v1.0 naming scheme."""
+def _set_position(
+    conn: sqlite3.Connection, log: Path, position: files.Position
+) -> None:
 
-    return (now or datetime.now()).strftime("%Y-%m-%d_%H-%M-%S")
-
-
-def collect_auth_log(config, suffix: str) -> Path:
-    """
-    Copy the authentication log into the SOC log directory.
-
-    Returns the copy. Raises :class:`CollectionError` if there is none.
-    """
-
-    source = config.linux_auth_log
-
-    destination = config.log_dir / f"auth_{suffix}.log"
-
-    try:
-        shutil.copy2(source, destination)
-
-    except FileNotFoundError as error:
-        raise CollectionError(
-            f"{source} not found; set collection.linux.auth_log in config.yaml "
-            "(a system that only uses journald has no auth.log)"
-        ) from error
-
-    except PermissionError as error:
-        raise CollectionError(
-            f"Permission denied reading {source}; add your user to the 'adm' group"
-        ) from error
-
-    except OSError as error:
-        raise CollectionError(f"Could not copy {source}: {error}") from error
-
-    size = destination.stat().st_size
-
-    logger.info(
-        "Collected auth log: %s (%s bytes)", destination.name, f"{size:,}"
+    conn.execute(
+        "INSERT INTO log_positions (path, read_to, head, updated_at) "
+        "VALUES (?, ?, ?, ?) ON CONFLICT (path) DO UPDATE SET "
+        "read_to = excluded.read_to, head = excluded.head, "
+        "updated_at = excluded.updated_at",
+        (str(log), *position, timefmt.utc_now_db()),
     )
 
-    if size == 0:
-        logger.warning(
-            "%s is empty — nothing will be detected from this collection",
-            destination.name,
-        )
 
-    return destination
-
-
-def collect_journal(config, suffix: str) -> Optional[Path]:
+def collect_auth_log(config) -> Optional[Path]:
     """
-    Dump the systemd journal into the SOC log directory.
+    Keep what is new in the authentication log.
 
-    Note: nothing in the pipeline currently reads these files. They are
-    collected because v1.0 collected them, and they are useful to have
-    when investigating by hand — but they are the largest thing in the
-    log directory and no detection depends on them. Disable with
-    ``collection.linux.collect_journal: false`` if space matters.
+    Returns the file it is in, or None if nothing was new. Raises
+    :class:`CollectionError` if the log could not be read.
     """
 
-    destination = config.log_dir / f"journal_{suffix}.log"
+    log = config.linux_auth_log
 
-    try:
-        with open(destination, "w", encoding="utf-8") as handle:
+    with closing(open_database(config)) as conn:
 
-            result = subprocess.run(
-                ["journalctl", "--no-pager"],
-                stdout=handle,
-                stderr=subprocess.PIPE,
-                timeout=JOURNAL_TIMEOUT_SECONDS,
-                check=False,
+        try:
+            new = files.read_new(log, _get_position(conn, log))
+
+        except FileNotFoundError as error:
+            raise CollectionError(
+                f"{log} not found; set collection.linux.auth_log in config.yaml "
+                "(a system that only uses journald has no auth.log)"
+            ) from error
+
+        except PermissionError as error:
+            raise CollectionError(
+                f"Permission denied reading {error.filename or log}; "
+                "add your user to the 'adm' group"
+            ) from error
+
+        except OSError as error:
+            raise CollectionError(f"Could not read {log}: {error}") from error
+
+        if new.gap:
+            logger.warning(
+                "%s was replaced, and the part after the last collection was "
+                "not found; some lines may be missing",
+                log,
             )
 
-    except FileNotFoundError:
-        logger.warning("journalctl not found — skipping journal collection")
-        destination.unlink(missing_ok=True)
-        return None
+        path = files.store(config, "auth", new.data) if new.data else None
 
-    except subprocess.TimeoutExpired:
-        logger.warning(
-            "journalctl timed out after %d seconds — skipping",
-            JOURNAL_TIMEOUT_SECONDS,
-        )
-        destination.unlink(missing_ok=True)
-        return None
+        # Only once the lines are safely on disk. If this fails, they are
+        # read again, and storing them twice changes nothing.
 
-    except PermissionError:
-        logger.error("Permission denied writing %s", destination)
-        return None
+        _set_position(conn, log, new.position)
 
-    if result.returncode != 0:
-
-        message = result.stderr.decode("utf-8", errors="ignore").strip()
-
-        logger.warning(
-            "journalctl exited %d: %s", result.returncode, message or "no detail"
-        )
-
-        destination.unlink(missing_ok=True)
-        return None
-
-    size = destination.stat().st_size
-
-    logger.info(
-        "Collected journal: %s (%s bytes)", destination.name, f"{size:,}"
-    )
-
-    return destination
+    return path
 
 
 def check_not_silent(config) -> None:
@@ -173,33 +119,25 @@ def check_not_silent(config) -> None:
 
 def collect(config) -> List[Path]:
     """
-    Run Linux collection. Returns the files collected.
+    Run Linux collection. Returns the files written: one, or none if
+    nothing was new.
 
     Raises :class:`CollectionError` if the authentication log could not
-    be collected, or has stopped growing. In the second case its copy is
-    kept and will still be ingested.
+    be read, or has stopped growing.
     """
 
-    config.ensure_directories()
-
-    suffix = timestamp_suffix()
-
-    logger.info("Collecting Linux logs into %s", config.log_dir)
-
-    collected = [collect_auth_log(config, suffix)]
-
-    if config.get("collection.linux.collect_journal"):
-
-        journal = collect_journal(config, suffix)
-
-        if journal:
-            collected.append(journal)
-
-    else:
-        logger.debug("Journal collection disabled in config")
+    path = collect_auth_log(config)
 
     check_not_silent(config)
 
-    logger.info("Collection complete: %d file(s)", len(collected))
+    if path is None:
+        logger.info("No new Linux log lines since the last collection")
+        return []
 
-    return collected
+    logger.info(
+        "Collected new Linux log lines: %s (%s bytes)",
+        path.name,
+        f"{path.stat().st_size:,}",
+    )
+
+    return [path]

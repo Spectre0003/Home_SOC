@@ -36,7 +36,7 @@ def _find(config, conn) -> _Found:
         notifications.pending(conn, config.get("notify.min_risk")),
         health.pending(
             conn,
-            runner.sources(config),
+            runner.watched(config),
             timedelta(minutes=config.get("notify.collection_failing_minutes")),
         ),
     )
@@ -79,5 +79,10 @@ def send_pending(config) -> List[str]:
 
     return [
         *(incident_store.incident_ref(item.incident["id"]) for item in found.incidents),
-        *(f"collecting from {row['source']}" for row in found.sources),
+        *(
+            "detection"
+            if row["collector"] == health.DETECTION.collector
+            else f"collecting from {row['source']}"
+            for row in found.sources
+        ),
     ]

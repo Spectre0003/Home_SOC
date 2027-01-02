@@ -3,6 +3,40 @@
 All notable changes to this project are documented here.
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.8.0] - 2027-01-01
+
+Stage 8 of the v2.0 roadmap: it runs by itself, says when something happens, and
+notices when it can no longer see.
+
+### Added
+- `homesoc schedule install`, `remove`, `status` and `show`, for a systemd timer
+- `homesoc notify`: messages to Discord about incidents, with `--test` and `--dry-run`
+- `homesoc health`, and messages when a source or detection fails and recovers
+- Collection counts as failing if `auth.log` has no new line for a day
+- Old events and log files are deleted once a day
+- `homesoc config --check` warns if other users can read secrets in `config.yaml`
+- ADR 0009 (Discord notifications) and ADR 0010 (running continuously)
+
+### Changed
+- Linux collection keeps only what is new, and reads on in a log that was rotated
+- A failed collection makes `homesoc run` report a problem
+- A stage that breaks no longer stops the ones after it
+- Only one `homesoc run` at a time
+- `.gitignore` covers every `config*.yaml` except the example, and lock files
+
+### Fixed
+- **D17** — losing access to the Windows Security log was reported as "no new events"
+- Two collections in the same second could overwrite each other's file
+
+### Removed
+- Copies of the system journal, which nothing read, and `collect_journal`
+- `python -m homesoc.common.config`, which printed every setting, secrets included
+
+### Migration
+- **Events older than 90 days and log files older than 14 days are now deleted
+  automatically.** To keep them, set `retention.automatic: false` before the first run
+- Migrations 0010 to 0012 add tables and change no existing data
+
 ## [1.7.0] - 2026-12-30
 
 Stage 7 of the v2.0 roadmap: incidents are cases. Each attack is one incident, which

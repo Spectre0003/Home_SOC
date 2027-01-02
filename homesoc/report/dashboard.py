@@ -131,8 +131,13 @@ def build_failing(rows: List[sqlite3.Row]) -> str:
     """A warning for each source that is not being collected."""
 
     return "".join(
-        f"<p class='failing'>Not collecting from {cell(row['source'])} since "
-        f"{when(row['failing_since'])}. Attacks there are not being detected."
+        "<p class='failing'>"
+        + (
+            "Detection is not working"
+            if row["collector"] == health.DETECTION.collector
+            else f"Not collecting from {cell(row['source'])}"
+        )
+        + f" since {when(row['failing_since'])}. Attacks are not being detected."
         f"<span class='note'><br>{cell(row['problem'])}</span></p>\n"
         for row in rows
     )
@@ -295,7 +300,7 @@ def generate(config) -> DashboardResult:
     with closing(open_database(config)) as conn:
 
         muted = mute_store.active(conn)
-        failing = health.failing(conn, runner.sources(config))
+        failing = health.failing(conn, runner.watched(config))
         techniques = alert_store.count_by_technique(conn)
         severities = alert_store.count_by_severity(conn)
         sources = alert_store.top_sources(conn, 10)

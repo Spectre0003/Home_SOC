@@ -37,6 +37,12 @@ def sources(config) -> List[Source]:
     return found
 
 
+def watched(config) -> List[Source]:
+    """Everything whose failure someone should hear about."""
+
+    return [*sources(config), health.DETECTION]
+
+
 def collect_all(config) -> CollectionResult:
     """Collect from every source."""
 

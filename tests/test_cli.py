@@ -5,7 +5,6 @@ from __future__ import annotations
 import contextlib
 import io
 import os
-import subprocess
 import tempfile
 import time
 import unittest
@@ -43,11 +42,12 @@ class CommandTestCase(unittest.TestCase):
             "collection": {
                 "linux": {
                     "auth_log": str(FIXTURES / "linux_attacks.log"),
-                    "collect_journal": False,
                     # The sample is as old as this copy of the repository.
                     "max_quiet_hours": None,
                 }
             },
+            # The sample attacks will be older than 90 days one day.
+            "retention": {"automatic": False},
             **settings,
         }
 
@@ -96,7 +96,7 @@ class CommandTests(CommandTestCase):
 
     def test_each_stage_alone(self):
 
-        for stage in ("collect", "health", "ingest", "analyze", "incidents", "respond", "dashboard"):
+        for stage in ("collect", "ingest", "analyze", "health", "incidents", "respond", "dashboard"):
             with self.subTest(stage):
                 self.homesoc(stage)
 
@@ -219,7 +219,7 @@ class CommandTests(CommandTestCase):
 
     def test_a_failed_stage_is_reported(self):
 
-        self.configure(collection={"linux": {"auth_log": "/nonexistent", "collect_journal": False}})
+        self.configure(collection={"linux": {"auth_log": "/nonexistent"}})
 
         output = self.homesoc("run", code=1)
 
@@ -248,7 +248,7 @@ class CollectTests(CommandTestCase):
     def test_failed_copy_is_not_a_success(self):
 
         for error in (PermissionError(), OSError("disk full")):
-            with mock.patch("shutil.copy2", side_effect=error), self.assertRaises(
+            with mock.patch.object(Path, "read_bytes", side_effect=error), self.assertRaises(
                 CollectionError
             ):
                 linux_collector.collect(self.config())
@@ -261,7 +261,7 @@ class CollectTests(CommandTestCase):
         def collect(**limit):
             self.configure(
                 collection={
-                    "linux": {"auth_log": str(log), "collect_journal": False, **limit}
+                    "linux": {"auth_log": str(log), **limit}
                 }
             )
             return linux_collector.collect(self.config())
@@ -274,38 +274,7 @@ class CollectTests(CommandTestCase):
         with self.assertRaisesRegex(CollectionError, "for 30 hours"):
             collect()
 
-        self.assertEqual(len(collect(max_quiet_hours=None)), 1)
-
-    def test_empty_log_gives_a_warning(self):
-
-        empty = self.home / "empty.log"
-        empty.touch()
-        self.configure(collection={"linux": {"auth_log": str(empty), "collect_journal": False}})
-
-        with self.assertLogs("homesoc", "WARNING"):
-            self.assertEqual(len(linux_collector.collect(self.config())), 1)
-
-    def test_journal(self):
-
-        config = self.config()
-
-        done = subprocess.CompletedProcess([], 0, stderr=b"")
-        failed = subprocess.CompletedProcess([], 1, stderr=b"no access")
-
-        with mock.patch("subprocess.run", return_value=done):
-            self.assertTrue(linux_collector.collect_journal(config, "x").exists())
-
-        for outcome in (
-            {"return_value": failed},
-            {"side_effect": FileNotFoundError},
-            {"side_effect": subprocess.TimeoutExpired("journalctl", 1)},
-        ):
-            with mock.patch("subprocess.run", **outcome), self.assertLogs(
-                "homesoc", "WARNING"
-            ):
-                self.assertIsNone(linux_collector.collect_journal(config, "y"))
-
-            self.assertFalse((config.log_dir / "journal_y.log").exists())
+        self.assertEqual(collect(max_quiet_hours=None), [])
 
 
 class ConfigTests(CommandTestCase):
@@ -322,6 +291,9 @@ class ConfigTests(CommandTestCase):
             ({"collection": {"windows": {"event_ids": ["4624"]}}}, "integers"),
             ({"logging": {"level": "LOUD"}}, "Unknown logging.level"),
             ({"rules": {"directory": 5}}, "path or null"),
+            ({"schedule": {"every_minutes": 7}}, "divide an hour"),
+            ({"schedule": {"every_minutes": 60}}, "divide an hour"),
+            ({"retention": {"automatic": "no"}}, "true or false"),
             ({"rules": {"overrides": []}}, "set of rule IDs"),
             ({"paths": {"home": 5}}, "must be a string"),
             ({"paths": {"home": "{logs}"}}, "Circular"),

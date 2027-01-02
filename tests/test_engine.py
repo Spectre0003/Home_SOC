@@ -168,7 +168,7 @@ class RunTests(PipelineTestCase):
             with self.assertLogs("homesoc", "ERROR") as logs:
                 self.assertEqual(main(["-c", str(path), "analyze"]), 1)
 
-        self.assertIn("no such rule", logs.output[0])
+        self.assertIn("no such rule", "\n".join(logs.output))
         self.assertNotIn("Traceback", "".join(logs.output))
 
 

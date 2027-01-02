@@ -110,6 +110,9 @@ def import_legacy_watermark(
 
 _RETENTION = ("retention", "events")
 
+# When old data was last deleted automatically.
+LAST_PRUNE = ("retention", "last_run")
+
 
 def set_event_horizon(conn: sqlite3.Connection, cutoff: datetime) -> None:
     """Remember that events before *cutoff* have been pruned."""

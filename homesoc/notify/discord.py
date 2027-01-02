@@ -19,8 +19,8 @@ import urllib.request
 from typing import List, Optional
 
 from homesoc import __version__
+from homesoc.db import health, timefmt
 from homesoc.db import incidents as incident_store
-from homesoc.db import timefmt
 from homesoc.db.notifications import NEW, REOPENED, WORSE, Pending
 from homesoc.enrich.context import Context
 from homesoc.enrich.scoring import explain, factors_of
@@ -197,17 +197,25 @@ def _time(stamp: str) -> str:
 
 def _health_line(row: sqlite3.Row) -> str:
 
-    name, since = code(row["source"]), _time(row["failing_since"])
+    since = _time(row["failing_since"])
+
+    if row["collector"] == health.DETECTION.collector:
+        effect = "No attack is being detected."
+        works, fails = "Detection works", "Detection is not working"
+
+    else:
+        name = code(row["source"])
+        effect = "Attacks there are not being detected."
+        works, fails = f"Collecting from {name} works", f"Not collecting from {name}"
 
     if row["recovered_at"]:
         return (
-            f"**Collecting from {name} works again.** It had failed from "
+            f"**{works} again.** It had failed from "
             f"{since} to {_time(row['recovered_at'])}."
         )
 
     return (
-        f"**Not collecting from {name}** since {since}. Attacks there are not "
-        f"being detected.\n{code(row['problem'])}"
+        f"**{fails}** since {since}. {effect}\n{code(row['problem'])}"
     )
 
 

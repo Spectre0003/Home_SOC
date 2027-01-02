@@ -6,7 +6,7 @@ A small, custom Security Operations Center (SOC) lab built to learn and demonstr
 
 ## Current Progress
 
-v1.0 completed the core SOC detection and reporting pipeline. v1.1 restructured that pipeline into an installable, configurable Python package. v1.2 replaced regex-scraped log lines with a normalized event schema and real parsers, and replaced the manual Windows collection script with an automated WinRM pull — verified against real Linux and Windows data, including a live diagnosis and fix of a genuine data-corruption bug. v1.3 moved everything the pipeline remembers into a SQLite database, so each finding is recorded once however often the pipeline runs. v1.4 moved the detections out of Python into rule files, so adding a detection means adding a file. v1.5 runs every check automatically on each push, and closed a hole that let an attacker forge log entries through the username they tried. v1.6 gives every alert a risk score, based on what is known about the machine, account and source, and shows how the score came about. v1.7 turns alerts into cases: one for each attack, which can be investigated, closed with a verdict, and reopened.
+v1.0 completed the core SOC detection and reporting pipeline. v1.1 restructured that pipeline into an installable, configurable Python package. v1.2 replaced regex-scraped log lines with a normalized event schema and real parsers, and replaced the manual Windows collection script with an automated WinRM pull — verified against real Linux and Windows data, including a live diagnosis and fix of a genuine data-corruption bug. v1.3 moved everything the pipeline remembers into a SQLite database, so each finding is recorded once however often the pipeline runs. v1.4 moved the detections out of Python into rule files, so adding a detection means adding a file. v1.5 runs every check automatically on each push, and closed a hole that let an attacker forge log entries through the username they tried. v1.6 gives every alert a risk score, based on what is known about the machine, account and source, and shows how the score came about. v1.7 turns alerts into cases: one for each attack, which can be investigated, closed with a verdict, and reopened. v1.8 makes it run by itself every few minutes, send a message when something happens, and notice when it can no longer see.
 
 - Linux log collection
 - Linux authentication and sudo analysis
@@ -26,9 +26,10 @@ v1.0 completed the core SOC detection and reporting pipeline. v1.1 restructured 
 - Detections as YAML rules, mapped to MITRE ATT&CK (v1.4)
 - Test suite with log samples, run by CI on every push (v1.5)
 - Risk scores with reasons, and an ATT&CK coverage map (v1.6)
-- **Incidents as cases, with verdicts, a permanent history and muting (v1.7)**
+- Incidents as cases, with verdicts, a permanent history and muting (v1.7)
+- **Unattended operation, Discord notifications and health checks (v1.8)**
 
-**Current stage:** v1.7 complete. See `ROADMAP.md` for the ten-stage plan through v2.0.
+**Current stage:** v1.8 complete. See `ROADMAP.md` for the ten-stage plan through v2.0.
 
 ## Installation
 
@@ -60,6 +61,7 @@ The database is created on the first run. It holds raw log lines, account names 
 *.db
 *.db-wal
 *.db-shm
+*.lock
 backups/
 ```
 
@@ -95,10 +97,18 @@ Key settings:
 | `enrichment.*` | Your machines, privileged accounts and blocklist — see Risk Scores below |
 | `rules.overrides` | Changes to individual rules — see Detection Rules below |
 | `incidents.gap_minutes` | Alerts from one source further apart than this are separate incidents (default 60) |
-| `retention.events_days` | Age at which `homesoc db prune` deletes events (default 90) |
-| `retention.files_days` | Age at which it deletes collected log files (default 14) |
+| `retention.events_days` | Age at which events are deleted (default 90) |
+| `retention.files_days` | Age at which collected log files are deleted (default 14) |
+| `retention.automatic` | Delete them once a day, as part of `homesoc run` (default true) |
+| `schedule.every_minutes` | How often the timer runs (default 5) |
+| `notify.discord.webhook_url` | Where to send messages; `null` means off |
+| `notify.min_risk` | Only for incidents with at least this risk (default 60) |
+| `notify.collection_failing_minutes` | How long something must fail to be worth a message (default 30) |
+| `collection.linux.max_quiet_hours` | No new line in `auth_log` for this long counts as failing (default 24) |
 
-The Windows endpoint's password is never required to live in `config.yaml`, even though that file is gitignored — set the `HOMESOC_WINRM_PASSWORD` environment variable instead. It's checked before `collection.windows.password`, which exists purely as a documented fallback.
+There can be two secrets: the Windows password (`HOMESOC_WINRM_PASSWORD` or `collection.windows.password`) and the webhook address (`HOMESOC_DISCORD_WEBHOOK` or `notify.discord.webhook_url`). The environment variable comes first. In `config.yaml` they are stored as plain text, so run `chmod 600 config.yaml`; `homesoc config --check` warns if others can read it.
+
+The timer does not see variables set in a terminal. To keep the secrets out of `config.yaml`, put them into `~/.config/homesoc/secrets.env` as lines of `NAME='value'`, also with mode 600.
 
 ## Windows Collection Setup
 
@@ -125,6 +135,57 @@ homesoc -v collect
 ```
 
 A successful run logs `Collected N new Windows event(s) into windows_...log`. An "Access is denied" style error after the setup above usually means a typo in the account name rather than a missing permission — both required group memberships are checked for by name in that error path.
+
+## Running by Itself
+
+```bash
+homesoc schedule install        # every 5 minutes, from now on and after a reboot
+homesoc schedule status         # when it runs next, and how the last run went
+homesoc schedule show           # the systemd units, without installing them
+homesoc schedule remove
+```
+
+Run these as your own user, without `sudo`; it asks for your password where needed. The service runs as you, not as root, and can write only to the project's folders. After changing `schedule.every_minutes`, or moving the project, run `install` again. Other changes to `config.yaml` and the rules apply from the next run.
+
+To see what the runs had to say, use `journalctl -u homesoc.service`. A run that found a problem, such as the Windows machine being off, is shown there as failed. The next one still starts on time.
+
+### Notifications
+
+1. In a **private** Discord channel's settings, go to **Integrations**, **Webhooks**, and copy the address of a new webhook.
+2. Put it into `config.yaml`:
+   ```yaml
+   notify:
+     min_risk: 60
+     discord:
+       webhook_url: "https://discord.com/api/webhooks/..."
+   ```
+3. Run `chmod 600 config.yaml`, then `homesoc notify --test`.
+
+You get a message when an incident is new, when it reopens because the attack went on, and when it becomes more severe, but not for every further attempt. Everything from one run is in one message. If it can't be delivered, the next run tries again. `homesoc notify --dry-run` shows what would be sent now.
+
+This is the only thing that leaves your network: addresses, account names and host names go to Discord (ADR 0009). Anyone who has the address of the webhook can post to the channel. If it gets out, delete the webhook in Discord.
+
+### Health
+
+A source that stopped working looks the same as a quiet one, unless something checks:
+
+```text
+$ homesoc health
+  this server (linux): ok
+      last collected  2027-01-01 14:55 UTC
+      newest event    2027-01-01 14:53 UTC
+
+  192.168.8.130 (windows): FAILING
+      last collected  2027-01-01 13:10 UTC
+      newest event    2027-01-01 13:09 UTC
+      failing since   2027-01-01 13:15 UTC
+      problem         Could not connect to 192.168.8.130: ...
+
+  Detection: ok
+      last worked     2027-01-01 14:55 UTC
+```
+
+If something fails for 30 minutes, you get a message, and another when it works again. The dashboard shows it too. Logs are read on from where collection stopped, so a gap is filled afterwards as long as the source still has its logs.
 
 ## Architecture
 
@@ -164,11 +225,11 @@ Windows Endpoint                Linux (SOC server)
       +---------------+---------------+
                       |
           +-----------+-----------+
-          |                       |
-          v                       v
-   homesoc alerts,          dashboard.html
-   homesoc summary                |
-          |                       |
+          |           |           |
+          v           v           v
+       homesoc    dashboard    Discord
+       commands     .html      (optional)
+          |           |           |
           +-----------+-----------+
                       |
                       v
@@ -185,12 +246,14 @@ homesoc/
 |   +-- ingest.py                # collected files -> database (v1.3)
 |   +-- cases.py                 # working on an incident (v1.7)
 |   +-- retention.py             # deletes old events and log files (v1.3)
+|   +-- schedule.py              # the systemd timer (v1.8)
 |   |
 |   +-- common/                  # shared across every stage
 |   |   +-- config.py            # configuration loading and validation
 |   |   +-- severity.py          # severity levels
 |   |   +-- patterns.py          # Linux log regexes and field extraction
 |   |   +-- log.py               # logging setup
+|   |   +-- lock.py              # one run at a time
 |   |
 |   +-- db/                      # the SQLite datastore (v1.3)
 |   |   +-- connection.py        # opening the database, transactions
@@ -200,6 +263,8 @@ homesoc/
 |   |   +-- alerts.py            # alerts
 |   |   +-- incidents.py         # incidents, their history, response actions
 |   |   +-- mutes.py             # muted activity
+|   |   +-- health.py            # whether each source is being collected
+|   |   +-- notifications.py     # what someone was told about
 |   |   +-- state.py             # collector watermarks, retention horizon
 |   |   +-- stats.py             # `homesoc db stats`
 |   |   +-- timefmt.py           # the one timestamp format
@@ -210,6 +275,8 @@ homesoc/
 |   |   +-- windows.py
 |   |
 |   +-- collect/
+|   |   +-- runner.py            # every source, and how it went
+|   |   +-- files.py             # reading on in a log, also once rotated
 |   |   +-- linux.py
 |   |   +-- windows.py           # WinRM pull over pypsrp, incremental
 |   |
@@ -232,7 +299,10 @@ homesoc/
 |   |   +-- dashboard.py
 |   |
 |   +-- respond/
-|       +-- actions.py
+|   |   +-- actions.py
+|   |
+|   +-- notify/                  # messages to Discord (v1.8)
+|       +-- discord.py
 |
 +-- tests/                       # unit and end-to-end tests
 |   +-- fixtures/                # log samples and the expected result
@@ -251,7 +321,6 @@ homesoc/
 +-- dashboard.html               # generated
 +-- logs/                        # generated
     +-- auth_*.log
-    +-- journal_*.log
     +-- windows_*.log
     +-- homesoc.log              # run log, rotated
 ```
@@ -272,6 +341,9 @@ Everything the pipeline remembers is in one SQLite file (ADR 0004).
 | `response_actions` | A simulated response | Incident and action type |
 | `collected_files` | A log file already ingested | File name |
 | `collector_state` | A collector's position, or the retention horizon | Collector and source |
+| `log_positions` | How far a log file on this server was read | Path |
+| `collector_health` | Whether a source, or detection, is working | Collector and source |
+| `notifications` | A delivered message about an incident | Its number |
 | `schema_migrations` | An applied migration | Version |
 
 Because uniqueness is enforced by the database, running the pipeline ten times over the same logs gives the same result as running it once.
@@ -287,7 +359,7 @@ homesoc db prune                # delete it
 
 **Migrations** apply automatically when the pipeline opens the database, after a backup if it already has history. The newest five automatic backups are kept; ones made with `homesoc db backup` are never deleted.
 
-**Retention** applies only when you run `homesoc db prune`. It deletes old events and old collected log files. Alerts, incidents and response actions are always kept, and a log file that has not been ingested is not deleted. Pruned events are not loaded again if a log still contains them. Existing backups still contain them until you delete those backups.
+**Retention** is applied once a day by `homesoc run`, and by `homesoc db prune`. It deletes old events and old collected log files. Alerts, incidents and response actions are always kept, and a log file that has not been ingested is not deleted. Pruned events are not loaded again if a log still contains them. Existing backups still contain them until you delete those backups.
 
 All stored and displayed times are UTC.
 
@@ -535,10 +607,10 @@ Console output plus a rotating run log. The console honours `--verbose` / `--qui
 The datastore. `connection.py` opens the database with the same settings everywhere (owner-only file, write-ahead logging, foreign keys on) and provides explicit transactions. `migrate.py` applies the numbered files in `migrations/`; it refuses to run if an applied file has been edited since, or if the database is newer than the code. The remaining modules hold the queries for one group of tables each, and never commit: the caller decides what belongs in one transaction.
 
 ### `homesoc/ingest.py`
-Loads collected files into the database, one transaction per file. It ignores a final line that `auth.log` was still writing when it was copied, and gives syslog lines without a year the right one when they are read in the following January. `analyze` runs it itself, so there is no separate step to forget.
+Loads collected files into the database, one transaction per file. It ignores an incomplete last line, and gives syslog lines without a year the right one when they are read in the following January. `analyze` runs it itself, so there is no separate step to forget.
 
 ### `homesoc/retention.py`
-Implements `homesoc db prune`, described under Database.
+Deletes old events and log files, described under Database.
 
 ### `homesoc/parse/event.py`
 The normalized event schema every parser produces and every detector consumes. Grouped like Elastic Common Schema (`event.category`/`action`/`outcome`, `user.name`, `source.ip`) via nested dataclasses. `event_id` is a content-only hash of the raw line or XML document — not the source filename, not a line offset — which is what lets identical events collected in overlapping files collapse to one rather than being counted per copy.
@@ -549,8 +621,11 @@ Turns `auth.log` text into `Event` objects: SSH logins and sudo authentication f
 ### `homesoc/parse/windows.py`
 Reads named `EventData` fields (`TargetUserName`, `IpAddress`, `LogonType`, `Status`, `SubStatus`) from Windows Event XML instead of rendered message text. `TargetUserName` means the same thing on a 4624 and a 4625, so there is no per-event-ID branching to get the account right — the Phase 14 anchoring bug's entire class is structurally impossible here, not better-anchored.
 
+### `homesoc/collect/`
+`runner.py` collects from every source and records how it went; one failing does not stop the others. A collector returns nothing if nothing was new, and raises an error if it could not find out.
+
 ### `homesoc/collect/linux.py`
-Collects Linux authentication logs and system journal data into timestamped files. A failed copy or a `journalctl` error is now an error rather than a silent success.
+Keeps what was added to `auth.log` since the last run. If logrotate has replaced the file, the old one is read to its end first. If that can't be found, a warning says that lines may be missing.
 
 ### `homesoc/collect/windows.py`
 Pulls new Security events from the Windows endpoint over WinRM (`pypsrp`), rather than waiting for a script to be run by hand on the endpoint. The collector's position, stored in the database, means each collection asks for only what's new since last time; a Security log clear or replacement is detected and recovered from automatically. Events are joined with an XML-illegal delimiter and reconstructed on receipt rather than trusting newlines during transit — PowerShell's own output formatter word-wraps long strings before either transport library involved ever sees them (ADR 0003).
@@ -582,6 +657,12 @@ Records the **simulated** response each rule calls for, once per incident: `bloc
 ### `homesoc/report/dashboard.py`
 Writes a single self-contained `dashboard.html` with no external CSS or JS, so it works fully offline. Shows summary counts, top source addresses, open incidents by highest risk with the reasons for each score, ATT&CK coverage, and recent response actions.
 
+### `homesoc/notify/`
+Decides what is worth a message and sends it to Discord. Text an attacker can choose, such as an account name, is shown as code, so it can't contain a working link or mention anyone. The webhook address never appears in a log or an error.
+
+### `homesoc/schedule.py`
+Makes the systemd units from the configuration, and installs or removes them.
+
 ### `scripts/run_soc.sh`
 Thin wrapper around `homesoc run`, kept so existing habits and documented commands keep working. Arguments are passed through.
 
@@ -604,6 +685,8 @@ homesoc summary
 homesoc incidents               # group new alerts into incidents
 homesoc respond
 homesoc dashboard
+homesoc health                  # is everything being collected?
+homesoc notify                  # send what is pending
 ```
 
 Useful flags:
@@ -642,7 +725,8 @@ homesoc -c /tmp/test.yaml run   # run against an isolated config
 | Full test suite and CI (v1.5) | Complete |
 | Enrichment and risk scoring (v1.6) | Complete |
 | Incident lifecycle (v1.7) | Complete |
-| Continuous ingestion and notifications (v1.8) | Planned |
+| Continuous ingestion and notifications (v1.8) | Complete |
+| Interactive dashboard and metrics (v1.9) | Planned |
 
 ## Testing & Validation
 
@@ -708,6 +792,14 @@ The five new rules have tests for firing, for staying quiet just below their thr
 
 The two attack samples raise 11 alerts from five separate attacks, and give exactly five incidents. Tests also cover two attackers at once, an attack that continues after its incident was closed, every change that should be refused, and mutes that must not hide earlier or later activity.
 
+### v1.8 verification
+
+**Bug found:** if the Windows account lost its permission to read the Security log, collection reported "no new events". The script asked PowerShell to keep quiet about errors, and `pypsrp` only reports those that end a script. Run in real PowerShell with a stand-in for `Get-WinEvent` that refuses access, the old scripts returned nothing at all.
+
+**Fix:** the scripts look at the errors themselves and return them as text. "No events match" is still not an error. The test runs them in PowerShell, which GitHub's runners have.
+
+Reading on in a log was tested with the real `logrotate`, through four rotations with lines written in between, and every line arrived. systemd's own checker accepts the generated units, also for a folder with spaces and special characters in its name.
+
 ## Testing
 
 ```bash
@@ -735,8 +827,8 @@ This is a learning/portfolio SOC, not a production system. Known gaps, by design
 - **An attacker who changes address becomes a new incident.** Alerts are grouped by source.
 - **There is one user.** The history records who was logged in, but there are no roles, and incidents cannot be assigned.
 - **Response actions are simulated, log-only.** Nothing is wired to a firewall or other enforcement point — a deliberate boundary, not an oversight.
-- **A failed Windows collection doesn't fail the run.** It is logged as an error, but `homesoc run` still reports "Pipeline complete" if Linux collection worked. (Stage 8)
-- **Retention isn't automatic.** `homesoc db prune` has to be run by hand or scheduled. (Stage 8)
+- **Nobody notices if the SOC server itself is down.** It can't report its own absence; that takes something outside of it.
+- **Attacks are reported with a delay** of up to five minutes, plus the run itself (ADR 0010).
 - **The log samples are handwritten.** They follow the real formats, but a real log could still hold something they do not.
 - **Detection is rule-based, not behavioral or ML-driven.** Rules like "5 failed logins" are simple by design — intentional for a learning project, but worth stating plainly.
 - **Password spraying from many addresses goes unseen as such.** The spraying rules look at one source address at a time.

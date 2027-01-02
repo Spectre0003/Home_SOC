@@ -16,6 +16,7 @@ from test_notify import NotifyTestCase
 
 from homesoc import notify
 from homesoc.collect import CollectionError, linux, runner, windows
+from homesoc.common.config import Config
 from homesoc.db import health, open_database, state
 from homesoc.db.health import Source
 from homesoc.notify import discord
@@ -215,9 +216,47 @@ class MessageTests(NotifyTestCase):
 
 class HealthCommandTests(CommandTestCase):
 
+    def test_broken_rule_is_noticed(self):
+
+        rules = self.home / "rules"
+        rules.mkdir()
+        (rules / "mine.yml").write_text("id: mine")
+
+        url = "https://discord.com/api/webhooks/1/secret"
+
+        def use(directory):
+            self.configure(
+                rules={"directory": directory}, notify={"discord": {"webhook_url": url}}
+            )
+
+        use(str(rules))
+
+        with mock.patch.object(discord, "post") as post:
+
+            # The last stage still runs, and has something to say once it
+            # has gone on for long enough.
+
+            self.homesoc("run", code=1)
+            self.assertEqual(post.call_count, 0)
+            self.assertIn("Detection: FAILING", self.homesoc("health", code=1))
+
+            with closing(open_database(Config.load(self.path))) as conn:
+                conn.execute(
+                    "UPDATE collector_health SET failing_since = ? "
+                    "WHERE collector = 'detection'",
+                    ("2026-12-01T00:00:00.000000Z",),
+                )
+
+            self.homesoc("run", code=1)
+            self.assertIn("Detection is not working", str(post.call_args))
+
+            use(None)
+            self.homesoc("run")
+            self.assertIn("Detection works again", str(post.call_args))
+
     def test_health(self):
 
-        self.assertIn("not collected yet", self.homesoc("health", code=1))
+        self.assertIn("not tried yet", self.homesoc("health", code=1))
 
         self.homesoc("run")
         output = self.homesoc("health")
@@ -225,7 +264,7 @@ class HealthCommandTests(CommandTestCase):
         self.assertIn("newest event    2026-", output)
 
         self.configure(
-            collection={"linux": {"auth_log": "/gone<b>", "collect_journal": False}}
+            collection={"linux": {"auth_log": "/gone<b>"}}
         )
         self.homesoc("run", code=1)
 

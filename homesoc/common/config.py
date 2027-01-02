@@ -69,7 +69,6 @@ DEFAULTS: dict = {
     "collection": {
         "linux": {
             "auth_log": "/var/log/auth.log",
-            "collect_journal": True,
             # A log without a new line for this long means logging
             # stopped. Null turns the check off.
             "max_quiet_hours": 24,
@@ -129,10 +128,15 @@ DEFAULTS: dict = {
         "recent_limit": 10,
     },
     "retention": {
-        # Applied only by `homesoc db prune`. Alerts and incidents are
-        # always kept.
+        # Alerts and incidents are always kept.
         "events_days": 90,
         "files_days": 14,
+        # Once a day, as part of `homesoc run`.
+        "automatic": True,
+    },
+    "schedule": {
+        # For `homesoc schedule install`.
+        "every_minutes": 5,
     },
     "logging": {
         "level": "INFO",
@@ -314,6 +318,17 @@ def _move_old_settings(user: dict) -> list:
                 if changed
                 else ""
             )
+        )
+
+    # Nothing ever read the copies of the journal.
+
+    linux = user.get("collection")
+    linux = linux.get("linux") if isinstance(linux, dict) else None
+
+    if isinstance(linux, dict) and linux.pop("collect_journal", False):
+        notices.append(
+            "collection.linux.collect_journal is no longer used and can be "
+            "deleted; use journalctl to look at the journal"
         )
 
     # Whatever is left in these sections was never a setting, and is
@@ -548,6 +563,21 @@ class Config:
 
         if not isinstance(self.get("notify.discord.webhook_url"), (str, type(None))):
             raise ConfigError("notify.discord.webhook_url must be text or null")
+
+        every = self.get("schedule.every_minutes")
+
+        # Anything else would leave an uneven pause at the full hour.
+
+        if not isinstance(every, int) or isinstance(every, bool) or not (
+            1 <= every <= 30 and 60 % every == 0
+        ):
+            raise ConfigError(
+                "schedule.every_minutes must divide an hour evenly, such as "
+                f"1, 5, 10, 15 or 30; got {every!r}"
+            )
+
+        if not isinstance(self.get("retention.automatic"), bool):
+            raise ConfigError("retention.automatic must be true or false")
 
         directory = self.get("rules.directory")
 

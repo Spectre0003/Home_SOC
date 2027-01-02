@@ -55,7 +55,6 @@ collection:
 
   linux:
     auth_log: /var/log/auth.log
-    collect_journal: true
 
     # Collection counts as failing if nothing was written to auth_log for
     # this many hours. Cron alone writes to it every hour, so silence means
@@ -198,12 +197,24 @@ reporting:
 # ---------------------------------------------
 # RETENTION
 # ---------------------------------------------
-# Applied only when you run `homesoc db prune` (try --dry-run first).
+# Older events and collected log files are deleted once a day, as part of
+# `homesoc run`. `homesoc db prune --dry-run` shows what that would be.
 # Alerts, incidents and response actions are always kept.
 
 retention:
   events_days: 90
   files_days: 14
+  automatic: true
+
+
+# ---------------------------------------------
+# SCHEDULE
+# ---------------------------------------------
+# How often to run once `homesoc schedule install` has set up the timer.
+# 1 to 30, and has to divide an hour evenly. Run the command again after changing it.
+
+schedule:
+  every_minutes: 5
 
 
 # ---------------------------------------------

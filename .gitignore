@@ -21,6 +21,7 @@ venv/
 *.db
 *.db-wal
 *.db-shm
+*.lock
 backups/
 
 logs/windows_watermark.json

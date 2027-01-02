@@ -45,11 +45,10 @@ from __future__ import annotations
 
 import re
 from contextlib import closing
-from datetime import datetime
 from pathlib import Path
 from typing import List, Optional
 
-from homesoc.collect import CollectionError
+from homesoc.collect import CollectionError, files
 from homesoc.common.log import get_logger
 from homesoc.db import open_database, state
 
@@ -424,22 +423,13 @@ def collect(config) -> List[Path]:
 
     new_watermark = max(record_ids)
 
-    config.ensure_directories()
+    # One document per line, as homesoc.parse.windows expects.
 
-    suffix = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
-
-    destination = config.log_dir / f"windows_{suffix}.log"
-
-    # Written from the reconstructed list, one document per line — the
-    # on-disk contract homesoc.parse.windows expects, restored exactly
-    # regardless of whatever the formatter did to the text in transit.
-
-    destination.write_text(joined + "\n", encoding="utf-8")
+    destination = files.store(config, "windows", (joined + "\n").encode("utf-8"))
 
     # Only advance the watermark once the file is safely on disk — a
     # failure between the PSRP call and this write must not lose
-    # events, the same principle homesoc.collect.linux follows for the
-    # auth log copy. Ingest is separate: if it fails, the file is still
+    # events, the same principle homesoc.collect.linux follows. Ingest is separate: if it fails, the file is still
     # there and stays pending.
 
     with closing(open_database(config)) as conn:

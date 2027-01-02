@@ -13,7 +13,7 @@ by visibility. Every stage ends with a version bump, a `README.md` update, an
 | 5 | v1.5 | Test suite + CI | Complete |
 | 6 | v1.6 | Enrichment, ATT&CK mapping, risk scoring | Complete |
 | 7 | v1.7 | Incident lifecycle + analyst CLI | Complete |
-| 8 | v1.8 | Continuous ingestion + notifications | |
+| 8 | v1.8 | Continuous ingestion + notifications | Complete |
 | 9 | v1.9 | Interactive web dashboard + metrics | |
 | 10 | v2.0 | Detection validation harness + packaged release | |
 
@@ -42,6 +42,7 @@ structurally eliminates it, so none of them get lost in the refactor.
 | D14 | *(found live during Stage 2 verification, not anticipated)* The correlator evaluates every qualifying successful login independently; several successes from one real session (e.g. quick SSH reconnects) each raise their own near-identical alert instead of being recognised as one entity | **Fixed — Stage 7**, by grouping alerts into one incident per attack. Stage 3 had already made logins after the same failures one alert |
 | D15 | *(found while writing the Stage 5 tests)* The Linux parser matched phrases anywhere in a line, including in the username an attacker chose, so log entries could be forged | **Fixed — Stage 5**, by parsing lines structurally |
 | D16 | *(found while testing the spray rule)* rsyslog's `message repeated N times` counted as one event | **Fixed — Stage 5**, with one event per repeat |
+| D17 | *(found while adding health checks)* The Windows scripts silenced errors, and the transport reports only fatal ones, so losing access to the Security log looked like having no new events | **Fixed — Stage 8**, by returning errors as text |
 
 ---
 
@@ -414,6 +415,13 @@ reboot and a `logrotate` cycle.
 **Docs:** README gains Deployment (systemd/Scheduled Task) and Notifications sections;
 architecture.md switches the collection layer from batch to streaming and adds the
 health-monitoring path.
+
+**As built:**
+- One timer for the whole pipeline, not one each for collecting and detecting (ADR 0010).
+- A position in `auth.log` that survives rotation, not a journald follower.
+- Discord only. Routing by severity became one setting, `notify.min_risk`.
+- One message per run, which makes rate limits and a digest unnecessary.
+- Detection still covers every stored event; measuring showed no need to change that.
 
 ---
 

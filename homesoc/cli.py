@@ -186,12 +186,12 @@ def cmd_health(config, args) -> int:
 
     with closing(open_database(config)) as conn:
 
-        for source in runner.sources(config):
+        for source in runner.watched(config):
 
             row = health.get(conn, source)
 
             if row is None:
-                state = "not collected yet"
+                state = "not tried yet"
             elif health.is_failing(row):
                 state = "FAILING"
             else:
@@ -199,9 +199,16 @@ def cmd_health(config, args) -> int:
 
             healthy = healthy and state == "ok"
 
-            print(f"  {source.name} ({source.collector}): {state}")
-            print(f"      last collected  {when(row['last_success_at'] if row else None)}")
-            print(f"      newest event    {when(health.newest_event(conn, source))}")
+            last = when(row["last_success_at"] if row else None)
+
+            if source == health.DETECTION:
+                print(f"  Detection: {state}")
+                print(f"      last worked     {last}")
+
+            else:
+                print(f"  {source.name} ({source.collector}): {state}")
+                print(f"      last collected  {last}")
+                print(f"      newest event    {when(health.newest_event(conn, source))}")
 
             if state == "FAILING":
                 print(f"      failing since   {when(row['failing_since'])}")
@@ -232,11 +239,36 @@ def cmd_ingest(config, args) -> int:
 def cmd_analyze(config, args) -> int:
     """Run the detection rules over the stored events."""
 
+    from contextlib import closing
+
+    from homesoc.db import health, open_database, transaction
     from homesoc.detect import engine
 
     platform = getattr(args, "platform", "all")
 
-    engine.run(config, None if platform == "all" else platform)
+    if platform != "all":
+        engine.run(config, platform)
+        return EXIT_OK
+
+    # Whether it worked is recorded: rules that cannot run find nothing,
+    # which must not look like there being nothing to find.
+
+    try:
+        engine.run(config)
+
+    except Exception as error:
+
+        problem = "; ".join(getattr(error, "problems", [])) or (
+            f"{type(error).__name__}: {error}"
+        )
+
+        with closing(open_database(config)) as conn, transaction(conn):
+            health.record_failure(conn, health.DETECTION, problem[:500])
+
+        raise
+
+    with closing(open_database(config)) as conn, transaction(conn):
+        health.record_success(conn, health.DETECTION)
 
     return EXIT_OK
 
@@ -905,8 +937,83 @@ def _db_prune(config, args) -> int:
     return EXIT_OK
 
 
+def cmd_schedule(config, args) -> int:
+    """Run the pipeline by itself: install, remove or show the timer."""
+
+    from homesoc import schedule
+
+    action = args.schedule_command
+
+    try:
+
+        if action == "show":
+
+            for name, text in schedule.units(config).items():
+                print(f"# ===== {schedule.UNIT_DIRECTORY / name}\n{text}")
+
+        elif action == "install":
+
+            schedule.install(config)
+
+            logger.info(
+                "Running every %d minute(s); see 'homesoc schedule status'",
+                config.get("schedule.every_minutes"),
+            )
+
+        elif action == "remove":
+            schedule.remove()
+            logger.info("The timer is removed")
+
+        elif not schedule.status():
+            print("Not running by itself; see 'homesoc schedule install'")
+            return EXIT_FAILED
+
+    except schedule.ScheduleError as error:
+        logger.error("%s", error)
+        return EXIT_FAILED
+
+    return EXIT_OK
+
+
+def _stage_retention(config, args) -> int:
+    """Delete old data, once a day."""
+
+    from homesoc import retention
+
+    if not config.get("retention.automatic"):
+        logger.info("Automatic deletion is off")
+        return EXIT_OK
+
+    result = retention.prune_daily(config)
+
+    if result is None:
+        logger.info("Done less than a day ago")
+
+    else:
+        logger.info(
+            "Deleted %d old event(s) and %d log file(s)",
+            result.events,
+            result.files,
+        )
+
+    return EXIT_OK
+
+
 def cmd_run(config, args) -> int:
     """Run the full pipeline."""
+
+    from homesoc.common.lock import AlreadyRunning, only_run
+
+    try:
+        with only_run(config):
+            return _run_stages(config, args)
+
+    except AlreadyRunning as error:
+        logger.warning("%s", error)
+        return EXIT_FAILED
+
+
+def _run_stages(config, args) -> int:
 
     stages = [
         ("collect", cmd_collect),
@@ -915,6 +1022,7 @@ def cmd_run(config, args) -> int:
         ("summary", cmd_summary),
         ("incidents", cmd_incidents),
         ("respond", cmd_respond),
+        ("retention", _stage_retention),
         ("dashboard", cmd_dashboard),
         # Last: a problem at Discord must not hold up anything else.
         ("notify", cmd_notify),
@@ -926,7 +1034,16 @@ def cmd_run(config, args) -> int:
 
         logger.info("=== %s ===", name)
 
-        if handler(config, args) != EXIT_OK:
+        # A stage that breaks must not keep the last one from telling
+        # someone about it.
+
+        try:
+            result = handler(config, args)
+
+        except Exception as error:
+            result = _explain(error, name)
+
+        if result != EXIT_OK:
             logger.warning("Stage '%s' reported a problem", name)
             failures += 1
 
@@ -957,6 +1074,7 @@ COMMANDS = {
     "coverage": (cmd_coverage, "Show which ATT&CK techniques are detected"),
     "db": (cmd_db, "Manage the SQLite datastore (migrate, stats, prune, ...)"),
     "run": (cmd_run, "Run the full pipeline"),
+    "schedule": (cmd_schedule, "Run the pipeline by itself, with a timer"),
 }
 
 
@@ -1184,6 +1302,20 @@ def build_parser() -> argparse.ArgumentParser:
                 help="Validate rule files (default: every rule in use)",
             ).add_argument("files", nargs="*", metavar="FILE")
 
+        if name == "schedule":
+
+            schedule_sub = subparser.add_subparsers(
+                dest="schedule_command", metavar="ACTION", required=True
+            )
+
+            for action, text in (
+                ("install", "Set up the timer, or update it (asks for sudo)"),
+                ("remove", "Remove the timer (asks for sudo)"),
+                ("status", "When it runs, and how the last run went"),
+                ("show", "Print the systemd units without installing them"),
+            ):
+                schedule_sub.add_parser(action, parents=[common], help=text)
+
         if name == "db":
 
             db_sub = subparser.add_subparsers(
@@ -1217,6 +1349,35 @@ def build_parser() -> argparse.ArgumentParser:
 # =============================================
 # ENTRY POINT
 # =============================================
+
+
+def _explain(error: Exception, name: str) -> int:
+    """Report an error that ended command or stage *name*."""
+
+    from homesoc.db import DatabaseError
+    from homesoc.rules.loader import RuleError
+
+    if isinstance(error, PermissionError):
+        logger.error("Permission denied: %s", error)
+
+    elif isinstance(error, DatabaseError):
+
+        # Locked, damaged, or newer than this code. It carries its own
+        # explanation; a traceback adds nothing.
+
+        logger.error("%s", error)
+
+    elif isinstance(error, RuleError):
+
+        for problem in error.problems:
+            logger.error("%s", problem)
+
+        logger.error("%d problem(s) in the detection rules", len(error.problems))
+
+    else:
+        logger.error("Unhandled error in '%s'", name, exc_info=error)
+
+    return EXIT_FAILED
 
 
 def main(argv=None) -> int:
@@ -1271,35 +1432,8 @@ def main(argv=None) -> int:
         logger.warning("Interrupted")
         return EXIT_INTERRUPTED
 
-    except PermissionError as error:
-        logger.error("Permission denied: %s", error)
-        return EXIT_FAILED
-
     except Exception as error:
-
-        # Expected database problems (locked, damaged, newer than this
-        # code) carry their own explanation; a traceback adds nothing.
-
-        from homesoc.db import DatabaseError
-
-        if isinstance(error, DatabaseError):
-            logger.error("%s", error)
-            return EXIT_FAILED
-
-        from homesoc.rules.loader import RuleError
-
-        if isinstance(error, RuleError):
-
-            for problem in error.problems:
-                logger.error("%s", problem)
-
-            logger.error(
-                "%d problem(s) in the detection rules", len(error.problems)
-            )
-            return EXIT_FAILED
-
-        logger.exception("Unhandled error in '%s'", args.command)
-        return EXIT_FAILED
+        return _explain(error, args.command)
 
 
 if __name__ == "__main__":

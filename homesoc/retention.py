@@ -10,7 +10,8 @@ Alerts, incidents and response actions are never deleted. They carry
 their own account, source, counts and times, so they still make sense
 once the events behind them are gone.
 
-Nothing here runs by itself, only through ``homesoc db prune``.
+``homesoc run`` does this once a day, unless ``retention.automatic`` is
+false, and ``homesoc db prune`` at any time.
 """
 
 from __future__ import annotations
@@ -20,7 +21,7 @@ import sqlite3
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import List, NamedTuple, Optional
+from typing import List, NamedTuple, Optional, Tuple
 
 from homesoc.common.log import get_logger
 from homesoc.db import open_database, state, timefmt, transaction
@@ -162,6 +163,8 @@ def prune(
 
     removed = removed_bytes = 0
 
+    gone: List[Tuple[str]] = []
+
     for path in files:
 
         size = path.stat().st_size
@@ -175,6 +178,14 @@ def prune(
 
         removed += 1
         removed_bytes += size
+        gone.append((path.name,))
+
+    # With a file every few minutes, the list of those already ingested
+    # would otherwise only ever grow.
+
+    if gone:
+        with closing(open_database(config)) as conn, transaction(conn):
+            conn.executemany("DELETE FROM collected_files WHERE name = ?", gone)
 
     return PruneResult(
         events=counts["events"],
@@ -183,3 +194,22 @@ def prune(
         file_bytes=removed_bytes,
         not_ingested=len(expired) - len(files),
     )
+
+
+def prune_daily(config, now: Optional[datetime] = None) -> Optional[PruneResult]:
+    """:func:`prune`, unless it was done less than a day ago."""
+
+    now = now or datetime.now(timezone.utc)
+
+    with closing(open_database(config)) as conn:
+        last = state.get_watermark(conn, *state.LAST_PRUNE)
+
+    if last is not None and 0 <= now.timestamp() - last < 24 * 3600:
+        return None
+
+    result = prune(config, now=now)
+
+    with closing(open_database(config)) as conn:
+        state.set_watermark(conn, *state.LAST_PRUNE, int(now.timestamp()))
+
+    return result
